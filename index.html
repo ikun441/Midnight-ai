@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080b10">
+  <meta name="description" content="午夜将至。你能让他们相信，你是真人吗？">
+  <title>Midnight-ai · 最后两席</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/src/app.js"></script>
+</head>
+<body>
+  <div class="film-grain" aria-hidden="true"></div>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="wordmark" href="#" aria-label="Midnight-ai home"><span class="brand-star">✳</span> MIDNIGHT<span class="wordmark-ai">-AI</span></a>
+      <div class="topbar-center"><span class="live-dot"></span><span data-i18n="systemLive">系统在线</span><span class="top-divider">/</span><span data-i18n="privateRoom">私人房间</span></div>
+      <div class="topbar-right">
+        <button class="icon-button sound-toggle" aria-label="Toggle sound" title="Sound">◖</button>
+        <button class="lang-switch" id="languageToggle" aria-label="切换语言"><span class="lang-current">中</span><span class="lang-slash">/</span><span class="lang-other">EN</span></button>
+        <div class="user-avatar">L</div>
+      </div>
+    </header>
+
+    <main id="mainView">
+      <section class="lobby-view" id="lobbyView">
+        <div class="lobby-left">
+          <div class="eyebrow"><span class="eyebrow-line"></span><span data-i18n="lobbyLabel">午夜实验 · 第 001 号房间</span></div>
+          <h1 data-i18n="heroTitle">最后两席</h1>
+          <p class="hero-subtitle" data-i18n="heroSubtitle">人类与 AI 共处于这场审判。活到最后的两个人，一起获胜。</p>
+          <div class="lobby-actions">
+            <button id="createRoomButton" class="primary-button"><span data-i18n="enterGame">进入游戏</span><span class="button-arrow">↗</span></button>
+            <span class="game-meta"><span>◉</span> <span data-i18n="playersRange">5–12 位玩家</span><span class="meta-divider">·</span><span data-i18n="noSignUp">无需注册</span></span>
+          </div>
+          <div class="room-settings" id="roomSettings" hidden>
+            <div class="settings-header"><div><span class="eyebrow-line"></span><span data-i18n="configureRoom">配置本局</span></div><button id="cancelRoomButton" class="text-button" data-i18n="cancel">取消</button></div>
+            <form class="card-editor" id="personaForm">
+              <div class="card-editor-heading"><strong data-i18n="personaTitle">编辑公开人物卡</strong><span>PLAYER SUBMITTED</span></div>
+              <div class="card-grid">
+                <div class="card-field"><label for="cardName" data-i18n="name">姓名</label><input id="cardName" class="card-input" name="name" maxlength="32" required value="林雾 / Lin Wu"></div>
+                <div class="card-field"><label for="cardAge" data-i18n="age">年龄</label><input id="cardAge" class="card-input" name="age" type="number" min="0" max="120" required value="29"></div>
+                <div class="card-field"><label for="cardZodiac" data-i18n="zodiac">星座</label><select id="cardZodiac" class="card-input" name="zodiac"><option value="scorpio">天蝎座 / Scorpio</option><option value="aries">白羊座 / Aries</option><option value="taurus">金牛座 / Taurus</option><option value="gemini">双子座 / Gemini</option><option value="cancer">巨蟹座 / Cancer</option><option value="leo">狮子座 / Leo</option><option value="virgo">处女座 / Virgo</option><option value="libra">天秤座 / Libra</option><option value="sagittarius">射手座 / Sagittarius</option><option value="capricorn">摩羯座 / Capricorn</option><option value="aquarius">水瓶座 / Aquarius</option><option value="pisces">双鱼座 / Pisces</option></select></div>
+                <div class="card-field"><label for="cardMbti" data-i18n="mbti">MBTI</label><input id="cardMbti" class="card-input" name="mbti" maxlength="16" required value="INTJ"></div>
+                <div class="card-field wide"><label for="cardOccupation" data-i18n="occupation">职业</label><input id="cardOccupation" class="card-input" name="occupation" maxlength="60" required value="夜班档案管理员 / Night archivist"></div>
+                <div class="card-field wide"><label for="cardBackground" data-i18n="background">经历</label><textarea id="cardBackground" class="card-input" name="background" maxlength="500">习惯记录每次停电前后的细节。 / Keeps notes on what happens before and after every blackout.</textarea></div>
+                <div class="card-field wide"><label for="cardMotive" data-i18n="motive">行动目标</label><input id="cardMotive" class="card-input" name="motive" maxlength="240" required value="找出是谁改写了城镇的历史。 / Find who rewrote the town’s history."></div>
+                <div class="card-field wide"><label for="cardVoice" data-i18n="voice">说话风格</label><input id="cardVoice" class="card-input" name="voice" maxlength="240" required value="先复述事实，再提出一个尖锐问题。 / Restate facts, then ask one pointed question."></div>
+              </div>
+              <p class="card-hint" data-i18n="personaHint">公开档案由你填写，全体可见。设定为虚构资料，不用于验证现实身份。</p>
+            </form>
+            <div class="setting-row"><label for="opponentCount" data-i18n="opponents">对手席位</label><div class="stepper"><button data-step="-1" aria-label="减少席位">−</button><output id="opponentCountValue">7</output><button data-step="1" aria-label="增加席位">+</button></div></div>
+            <div class="setting-row"><label for="humanRole" data-i18n="yourRole">我的隐藏身份</label><select id="humanRole"><option value="random" data-i18n="randomRole">随机分配</option><option value="wolf" data-i18n="wolfRole">狼人</option><option value="seer" data-i18n="seerRole">预言家</option><option value="guardian" data-i18n="guardianRole">守卫</option><option value="villager" data-i18n="villagerRole">村民</option></select></div>
+            <div class="setting-row"><label for="aiRoleTarget" data-i18n="aiRoleTarget">指定 AI 席位身份</label><select id="aiRoleTarget"><option value="random" data-i18n="randomRole">随机分配</option></select></div>
+            <div class="setting-row"><label for="aiRole" data-i18n="aiRole">AI 的隐藏身份</label><select id="aiRole"><option value="random" data-i18n="randomRole">随机分配</option><option value="wolf" data-i18n="wolfRole">狼人</option><option value="seer" data-i18n="seerRole">预言家</option><option value="guardian" data-i18n="guardianRole">守卫</option><option value="villager" data-i18n="villagerRole">村民</option></select></div>
+            <div class="setting-row ai-setting"><div class="setting-label"><label for="providerSelect" data-i18n="aiProvider">AI 服务</label><small id="providerStatus" data-i18n="offlineMode">离线体验模式 · 自动使用模拟玩家</small></div><select id="providerSelect"><option value="offline" data-i18n="offlineModeShort">模拟玩家</option><option value="compatible" hidden>OpenAI compatible</option><option value="anthropic" hidden>Anthropic</option><option value="google" hidden>Google</option></select></div>
+            <div class="setting-note"><span>✳</span><span data-i18n="roleModeNote">游戏内身份可以指定或随机。狼人阵营至少一席，超过 6 人时两席。</span></div>
+            <button class="primary-button start-button" id="startGameButton"><span data-i18n="dealCards">发放身份，开局</span><span class="button-arrow">↗</span></button>
+          </div>
+          <div class="lobby-footnote"><span class="footnote-mark">01</span><p data-i18n="humanNote">“证明自己是真人”是游戏内的辩论主题，不用于判定现实身份。</p></div>
+        </div>
+        <div class="lobby-art" aria-hidden="true">
+          <div class="moon-halo"></div><div class="moon-disc"></div><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+          <div class="art-scanline"></div><div class="art-silhouette"></div>
+          <div class="art-caption"><span class="art-cross">✳</span><div><span data-i18n="artCaption">两个席位。一个秘密。</span><small>LAST 02 / 12</small></div></div>
+          <div class="art-coordinate">31° 13′ N &nbsp; 121° 28′ E<br>23:59:59 UTC+8</div>
+        </div>
+      </section>
+
+      <section class="game-view" id="gameView" hidden>
+        <aside class="player-rail">
+          <div class="rail-heading"><span class="rail-kicker" data-i18n="inThisRoom">本局玩家</span><span class="player-count"><b id="aliveCount">8</b><span> / </span><span id="totalCount">8</span></span></div>
+          <div class="player-list" id="playerList" aria-label="Players"></div>
+          <div class="role-card" id="roleCard"></div>
+          <div class="rail-proof" data-i18n="publicCards">公开人物卡 · 全员可见</div>
+        </aside>
+        <section class="game-stage">
+          <div class="phase-bar"><div class="phase-indicator"><span class="phase-icon" id="phaseIcon">☾</span><div><span class="phase-label" id="phaseLabel">夜幕降临</span><span class="round-label" id="roundLabel">第 01 轮</span></div></div><div class="phase-right"><span class="stage-tag" id="stageTag">NIGHT 01</span><span class="turn-timer"><span>◷</span> <span id="turnTimer">∞</span></span></div></div>
+          <div class="timeline" id="timeline" aria-live="polite" aria-relevant="additions text"></div>
+          <div class="action-dock" id="actionDock"></div>
+        </section>
+        <aside class="context-rail"><div class="context-heading"><span class="rail-kicker" data-i18n="publicBrief">公开信息</span><span class="context-spark">✳</span></div><div class="case-file" id="caseFile"></div><div class="context-footer"><span class="live-dot"></span><span data-i18n="moderatorLive">MIDNIGHT AI · 中控在线</span></div></aside>
+      </section>
+    </main>
+    <footer class="site-footer"><span>© MIDNIGHT-AI <span id="currentYear">2026</span></span><span data-i18n="footerLine">一场关于意识与谎言的游戏</span><span class="footer-build">BUILD 0.1.0 <span class="footer-dot">●</span> <span data-i18n="localPrototype">本地原型</span></span></footer>
+  </div>
+  <dialog class="persona-dialog" id="personaDialog" aria-labelledby="personaDialogTitle">
+    <div class="dialog-inner">
+      <div class="dialog-top"><span class="eyebrow" data-i18n="personaEyebrow">席位档案 · PUBLIC</span><button type="button" class="dialog-close" id="closePersona" aria-label="Close">×</button></div>
+      <div class="dialog-identity"><span class="dialog-avatar" id="dialogAvatar">?</span><div><h2 id="personaDialogTitle"></h2><span class="dialog-seat-meta" id="personaMeta"></span></div></div>
+      <p class="dialog-occupation" id="personaOccupation"></p><p class="dialog-background" id="personaBackground"></p>
+      <div class="dialog-motive"><span class="field-label" data-i18n="motiveLabel">此刻的愿望</span><p id="personaMotive"></p></div>
+      <div class="dialog-voice"><span class="field-label" data-i18n="voiceLabel">说话方式</span><p id="personaVoice"></p></div>
+      <div class="dialog-footer"><span data-i18n="publicCardFooter">人物设定 · 本局所有玩家可见</span><span id="personaController"></span></div>
+    </div>
+  </dialog>
+  <div class="toast-region" id="toastRegion" aria-live="assertive"></div>
+</body>
+</html>
