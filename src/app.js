@@ -25,6 +25,11 @@ const phaseName = (phase) => tr(({night:'nightLabel',opening:'openingLabel',cros
 const promptKey = (phase) => ({opening:'phasePrompt',cross:'crossPrompt',rebuttal1:'rebuttalPrompt',rebuttal2:'rebuttalPrompt',closing:'closingPrompt'})[phase];
 function element(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = String(text); return node; }
 function toast(text) { const node = element('div','toast',text); $('#toastRegion').append(node); setTimeout(() => node.remove(),4200); }
+let loadingTimer = null;
+function setLoading(step, status, progress) { const overlay = $('#gameLoadingOverlay'); if (!overlay) return; overlay.hidden = false; overlay.classList.remove('is-complete'); const statusNode = $('#loadingStatus'); if (statusNode && status) statusNode.textContent = status; const bar = $('#loadingProgressBar'); if (bar) bar.style.width = progress + '%'; const percent = $('#loadingPercent'); if (percent) percent.textContent = progress + '%'; if (bar) bar.parentElement?.setAttribute('aria-valuenow', String(progress)); document.querySelectorAll('[data-loading-step]').forEach((node) => { const index = Number(node.dataset.loadingStep); node.classList.toggle('is-active', index === step); node.classList.toggle('is-complete', index < step); }); }
+function beginLoading() { clearInterval(loadingTimer); setLoading(0, tr('loadingPreparing'), 8); const stages = [[1, 'loadingCards', 27], [2, 'loadingRoles', 49], [3, 'loadingModerator', 71], [4, 'loadingDawn', 90]]; let index = 0; loadingTimer = setInterval(() => { if (index >= stages.length) return; const [step, key, progress] = stages[index++]; setLoading(step, tr(key), progress); }, 360); }
+function finishLoading() { clearInterval(loadingTimer); loadingTimer = null; setLoading(5, tr('loadingDawn'), 100); const overlay = $('#gameLoadingOverlay'); if (!overlay) return; overlay.classList.add('is-complete'); setTimeout(() => { overlay.hidden = true; overlay.classList.remove('is-complete'); }, 520); }
+function pulsePhase() { const stage = $('.game-stage'); if (!stage) return; stage.classList.remove('phase-shift'); void stage.offsetWidth; stage.classList.add('phase-shift'); setTimeout(() => stage.classList.remove('phase-shift'), 760); }
 function sampleCard(profile,index) { return {schema_version:1,locale:'bilingual',name:profile[0] + (index >= profiles.length ? ' ' + (index + 1) : ''),age:profile[1],zodiac:profile[2],mbti:profile[3],occupation:profile[4],background:app.locale === 'zh' ? '每晚 11:47，镇上的灯都会闪一下。' : 'At 11:47 each night, the town lights flicker.',motive:profile[5],values:['evidence','loyalty'],voice:profile[6]}; }
 function cardFromForm(form) { const data = Object.fromEntries(new FormData(form).entries()); return {schema_version:1,locale:'bilingual',name:String(data.name || '').trim(),age:Number(data.age),zodiac:String(data.zodiac || '').trim(),mbti:String(data.mbti || '').trim().toUpperCase(),occupation:String(data.occupation || '').trim(),background:String(data.background || '').trim(),motive:String(data.motive || '').trim(),values:['evidence','loyalty'],voice:String(data.voice || '').trim()}; }
 function escapeHtml(value) { return String(value ?? '').replace(/[&<>\"']/g, (character) => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[character])); }
@@ -63,7 +68,7 @@ function providerForSeat(seat) { return seat?.controller === 'ai' ? (app.seatPro
 async function generateForSeat(seat,kind,context) { const provider = providerForSeat(seat); if (!provider) throw new Error('offline_mode'); return generateForProvider(provider,kind,context); }
 async function start() {
   const forms = [...document.querySelectorAll('#humanCardForms form')]; if (forms.some((form) => !form.reportValidity())) return;
-  const humanCards = forms.map((form) => ({id:form.dataset.seatId,card:cardFromForm(form)})); const invalid = humanCards.find(({card}) => !validatePersonaCard(card).valid); if (invalid) return toast(tr('invalidSpeech')); $('#startGameButton').disabled = true;
+  const humanCards = forms.map((form) => ({id:form.dataset.seatId,card:cardFromForm(form)})); const invalid = humanCards.find(({card}) => !validatePersonaCard(card).valid); if (invalid) return toast(tr('invalidSpeech')); $('#startGameButton').disabled = true; beginLoading();
   try {
     const seats = humanCards.map(({id,card}) => ({id,card,controller:'human',provider:'local',model:'player'})); const aiCount = app.seats - app.humanSeats; for (let i = 0; i < aiCount; i += 1) seats.push({id:'bot-' + (i + 1),card:sampleCard(profiles[i % profiles.length],i),controller:'ai',provider:'offline',model:'simulated'});
     const aiRole = $('#aiRole').value, target = $('#aiRoleTarget').value, assignments = {};
@@ -80,8 +85,8 @@ async function start() {
       if (results.some((ok) => !ok)) toast(tr('providerSetupFailed'));
     }
     app.state = createGame({...options,seats}); app.humanId = 'human-1'; app.activeHumanId = app.humanId; app.token += 1; app.privateFacts = {}; app.pendingHumanTexts = {}; app.pendingVotes = {}; app.pendingNight = {}; app.busy = false; $('#lobbyView').hidden = true; $('#gameView').hidden = false;
-    app.state.feed.push({type:'notice',seatId:app.humanId,text:tr('yourIdentity') + ' · ' + roleName(role()),round:1}); render(); schedule(night,250);
-  } catch (error) { toast(error.message || tr('roleSelectError')); } finally { $('#startGameButton').disabled = false; }
+    app.state.feed.push({type:'notice',seatId:app.humanId,text:tr('yourIdentity') + ' · ' + roleName(role()),round:1}); render(); finishLoading(); schedule(night,520);
+  } catch (error) { clearInterval(loadingTimer); const overlay = $('#gameLoadingOverlay'); if (overlay) overlay.hidden = true; toast(error.message || tr('roleSelectError')); } finally { $('#startGameButton').disabled = false; }
 }
 function schedule(callback,delay = 180) { const token = app.token; setTimeout(() => { if (token === app.token && app.state?.status === 'in_progress') callback(); },delay); }
 function humanActorsForNight() { return humanAliveSeats().filter((seat) => ['wolf','seer','guardian'].includes(app.state.roles[seat.id])); }
@@ -105,7 +110,7 @@ function render() {
   if (!app.state) return; $('#aliveCount').textContent = alive().length; $('#totalCount').textContent = app.state.seats.length;
   $('#phaseLabel').textContent = phaseName(app.state.phase); $('#roundLabel').textContent = (app.locale === 'zh' ? '第 ' : 'ROUND ') + String(app.state.round).padStart(2,'0') + (app.locale === 'zh' ? ' 轮' : '');
   $('#phaseIcon').textContent = app.state.phase === 'night' ? '☾' : '◷'; $('#stageTag').textContent = app.state.phase.toUpperCase().replaceAll('_',' ') + ' · ' + String(app.state.round).padStart(2,'0');
-  renderPlayers(); renderRole(); renderFeed(); renderDock(); renderBrief();
+  renderPlayers(); renderRole(); renderFeed(); renderDock(); renderBrief(); pulsePhase();
 }
 function renderPlayers() {
   const list = $('#playerList'); list.replaceChildren();
@@ -124,7 +129,8 @@ function renderFeed() {
     if (item.type === 'system') { const row = element('article','event-row is-system'); row.append(element('div','event-bubble',systemText(item))); box.append(row); continue; }
     const seat = app.state.seats.find((entry) => entry.id === item.seatId); if (!seat) continue;
     if (item.type === 'speech' && item.phase !== lastPhase) { box.append(element('div','phase-divider',phaseName(item.phase) + ' · ' + String(item.round).padStart(2,'0'))); lastPhase = item.phase; }
-    const row = element('article','event-row' + (seat.controller === 'human' ? ' is-human' : ''));
+    const eventClass = item.event === 'night_death' || item.type === 'player_eliminated' ? ' is-elimination' : '';
+    const row = element('article','event-row' + (seat.controller === 'human' ? ' is-human' : '') + eventClass); row.style.setProperty('--event-index', String(box.children.length));
     row.append(element('div','event-avatar' + (getRoleForViewer(app.state,seat.id,app.activeHumanId) === 'wolf' ? ' wolf' : ''),seat.controller === 'human' ? 'L' : String(app.state.seats.indexOf(seat)).padStart(2,'0')));
     const content = element('div','event-content'), heading = element('div','event-heading');
     heading.append(element('span','event-name',item.type === 'notice' ? tr('yourIdentity') : seat.card.name),element('span','event-meta',item.type === 'notice' ? 'PRIVATE' : phaseName(item.phase) + ' · ' + (seat.controller === 'human' ? 'HUMAN' : item.source === 'model' ? seat.provider.toUpperCase() + ' · ' + seat.model : 'AI · SIMULATED')));
@@ -217,6 +223,7 @@ async function vote() {
   if (token !== app.token || app.state.phase !== phase) { app.busy = false; return; }
   try { app.state = tied ? resolveTieBreak(app.state,votes) : resolveVote(app.state,votes); } catch (error) { app.busy = false; render(); return toast(error.message); }
   app.pendingVotes = {}; app.busy = false;
+  $('#actionDock')?.classList.add('is-vote-reveal'); setTimeout(() => $('#actionDock')?.classList.remove('is-vote-reveal'), 820);
   render(); if (app.state.status === 'finished') return winner();
   if (app.state.phase === 'tie_break') { system(tr('tiePrompt')); resetHumanTurn('vote'); if (!humanAlive()) schedule(() => vote()); else render(); return; }
   const event = app.state.events.findLast((item) => item.type === 'player_eliminated'); system(tr('voteResult',{name:app.state.seats.find((seat) => seat.id === event.seatId).card.name})); schedule(night,300);

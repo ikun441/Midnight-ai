@@ -85,6 +85,24 @@
         <aside class="context-rail"><div class="context-heading"><span class="rail-kicker" data-i18n="publicBrief">公开信息</span><span class="context-spark">✳</span></div><div class="case-file" id="caseFile"></div><div class="context-footer"><span class="live-dot"></span><span data-i18n="moderatorLive">MIDNIGHT AI · 中控在线</span></div></aside>
       </section>
     </main>
+    <section class="game-loading-overlay" id="gameLoadingOverlay" hidden aria-live="polite" aria-busy="true">
+      <div class="loading-constellation" aria-hidden="true"><i></i><i></i><i></i><i></i><span></span></div>
+      <div class="loading-panel">
+        <div class="loading-kicker" data-i18n="loadingKicker">MIDNIGHT PROTOCOL · INITIALIZING</div>
+        <div class="loading-signal" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+        <h2 data-i18n="loadingTitle">正在点亮这场审判</h2>
+        <p id="loadingStatus" data-i18n="loadingPreparing">准备角色卡、身份和第一轮夜幕。</p>
+        <div class="loading-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Loading game"><span id="loadingProgressBar"></span></div>
+        <div class="loading-steps" id="loadingSteps">
+          <span data-loading-step="0" data-i18n="loadingStepRoom">建立私人房间</span>
+          <span data-loading-step="1" data-i18n="loadingStepCards">收集人物卡</span>
+          <span data-loading-step="2" data-i18n="loadingStepRoles">封存隐藏身份</span>
+          <span data-loading-step="3" data-i18n="loadingStepModerator">唤醒中控 AI</span>
+          <span data-loading-step="4" data-i18n="loadingStepDawn">打开第一道夜幕</span>
+        </div>
+        <div class="loading-foot"><span class="live-dot"></span><span data-i18n="loadingFoot">所有身份都将在对话里留下痕迹</span><span id="loadingPercent">0%</span></div>
+      </div>
+    </section>
     <footer class="site-footer"><span>© MIDNIGHT-AI <span id="currentYear">2026</span></span><span data-i18n="footerLine">一场关于意识与谎言的游戏</span><span class="footer-build">BUILD 0.1.0 <span class="footer-dot">●</span> <span data-i18n="localPrototype">本地原型</span></span></footer>
   </div>
   <dialog class="persona-dialog" id="personaDialog" aria-labelledby="personaDialogTitle">
