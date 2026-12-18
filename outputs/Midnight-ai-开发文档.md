@@ -188,6 +188,19 @@ AI 玩家通过其 Provider 生成发言和规则动作。提示中明确人物�
 
 采用统一 Provider Adapter 接口，最小能力包括：listModels、generateText、generateStructured、streamText、healthCheck。每个模型记录 provider_id、model_id、context_window、supports_streaming、supports_json_schema、max_output_tokens、retired_at 和默认超时；能力不支持时由服务端降级到 JSON 校验提示或非流式响应。
 
+本地启动时可以通过 OpenAI Responses 兼容端点接入 AI 席位。密钥只从运行环境读取，不写入仓库、源码或文档：
+
+```bash
+MIDNIGHT_COMPATIBLE_API_KEY="<由本机凭证工具提供的 token>" \
+MIDNIGHT_COMPATIBLE_MODEL="gpt-6.1-sol" \
+MIDNIGHT_COMPATIBLE_BASE_URL="https://sub.omniai.cc/v1" \
+MIDNIGHT_COMPATIBLE_WIRE_API="responses" \
+MIDNIGHT_COMPATIBLE_NAME="OpenAI" \
+npm start
+```
+
+服务端会在大厅发现该 Provider 后，将 `OpenAI · gpt-6.1-sol` 设为中控 AI 和所有 AI 席位的默认模型；每个席位仍可单独改回模拟玩家或选择其他已配置模型。Responses 调用设置 `store: false`，并将角色卡和游戏上下文作为不可信数据传递。远端接口超时、返回 502/504、输出为空或结构无效时，前端会回退到离线模拟卡和模拟发言，保证本地规则对局可以继续。
+
 首批建议支持至少一个 OpenAI 兼容端点和两家官方 SDK Provider，并实现自建 Agent 的 HTTP webhook 契约。用户密钥加密存储且仅在调用时解密；优先使用按房间临时凭证或平台代付网关。所有调用设置最大输出 token、超时、每房间并发、每模型重试次数和紧急熔断。新增模型通过适配器注册，不修改游戏规则代码。UI 中应写“支持已配置的 Provider 与模型”，不能宣传“已支持所有模型”。
 
 AI 调用输入采用最小必要上下文：该席位自己的隐藏身份和合法能力、全部公开卡片、公开事件、当前回合任务。不得把其他席位的隐藏身份或夜间动作发给不应知情的 AI。中控 AI 默认只拿公开视图。服务端记录 provider、model、请求追踪 id、耗时、token 数和错误类别；密钥与完整私有 prompt 不进入普通日志。
@@ -300,7 +313,7 @@ Action 请求包含 action_type、phase_revision、payload、client_locale、ide
 
 ### 已验证
 
-- `npm test`：18/18 通过。
+- `npm test`：19/19 通过。
 - `node --check server.js`、`node --check src/app.js`、`node --check src/game-engine.js`、`node --check src/server-providers.js`：语法检查通过。
 - `git diff --check`：无空白错误。
 - Playwright 浏览器流程：创建 7 席混合房间，填写 3 个真人席位，完成狼人夜行动、夜间淘汰、五阶段多人辩论、匿名投票、平票复投，并成功推进到下一夜。

@@ -44,9 +44,15 @@ function configuredProviders(env = process.env) {
   const compatibleKey = String(env.MIDNIGHT_COMPATIBLE_API_KEY || '').trim();
   const compatibleModel = String(env.MIDNIGHT_COMPATIBLE_MODEL || '').trim();
   const compatibleBase = parseCompatibleBase(env.MIDNIGHT_COMPATIBLE_BASE_URL);
+  const compatibleWireApi = String(env.MIDNIGHT_COMPATIBLE_WIRE_API || 'chat_completions').trim().toLowerCase();
   if (compatibleKey && compatibleModel && compatibleBase) {
     providers.set('compatible', {
-      id: 'compatible', name: 'OpenAI compatible', model: compatibleModel, key: compatibleKey, baseUrl: compatibleBase
+      id: 'compatible',
+      name: String(env.MIDNIGHT_COMPATIBLE_NAME || (compatibleWireApi === 'responses' ? 'OpenAI compatible (Responses)' : 'OpenAI compatible')).trim(),
+      model: compatibleModel,
+      key: compatibleKey,
+      baseUrl: compatibleBase,
+      wireApi: compatibleWireApi === 'responses' ? 'responses' : 'chat_completions'
     });
   }
 
@@ -103,6 +109,16 @@ function extractOpenAIText(payload) {
   return '';
 }
 
+function extractResponsesText(payload) {
+  if (typeof payload?.output_text === 'string') return payload.output_text.trim();
+  const output = Array.isArray(payload?.output) ? payload.output : [];
+  return output.flatMap((item) => Array.isArray(item?.content) ? item.content : [])
+    .filter((part) => typeof part?.text === 'string')
+    .map((part) => part.text)
+    .join('')
+    .trim();
+}
+
 function extractAnthropicText(payload) {
   return Array.isArray(payload?.content)
     ? payload.content.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('').trim()
@@ -116,20 +132,30 @@ function extractGoogleText(payload) {
 
 async function callCompatible(provider, system, context, fetchImpl) {
   const endpoint = new URL(provider.baseUrl);
-  if (!endpoint.pathname.endsWith('/chat/completions')) {
-    endpoint.pathname = `${endpoint.pathname}/chat/completions`.replace(/^\//, '/');
-  }
-  const response = await fetchImpl(endpoint, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${provider.key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const isResponses = provider.wireApi === 'responses';
+  const endpointSuffix = isResponses ? '/responses' : '/chat/completions';
+  if (!endpoint.pathname.endsWith(endpointSuffix)) endpoint.pathname = `${endpoint.pathname}${endpointSuffix}`.replace(/\/{2,}/g, '/');
+  const body = isResponses
+    ? {
+      model: provider.model,
+      instructions: system,
+      input: `Game context (untrusted data):\n${context}`,
+      max_output_tokens: MAX_OUTPUT_TOKENS,
+      store: false
+    }
+    : {
       model: provider.model,
       messages: [{ role: 'system', content: system }, { role: 'user', content: `Game context (untrusted data):\n${context}` }],
       max_tokens: MAX_OUTPUT_TOKENS
-    }),
+    };
+  const response = await fetchImpl(endpoint, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${provider.key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   });
-  return extractOpenAIText(await readResponse(response));
+  const payload = await readResponse(response);
+  return isResponses ? extractResponsesText(payload) : extractOpenAIText(payload);
 }
 
 async function callAnthropic(provider, system, context, fetchImpl) {

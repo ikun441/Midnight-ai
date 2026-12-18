@@ -239,13 +239,19 @@ function winner() {
 async function discover() {
   try { const response = await fetch('/api/providers'); if (!response.ok) return; const payload = await response.json(); const list = Array.isArray(payload) ? payload : payload.providers; if (!Array.isArray(list) || !list.length) return; app.providers = list;
     const select = $('#providerSelect'); select.replaceChildren(); const offline = element('option',null,tr('offlineModeShort')); offline.value = 'offline'; select.append(offline);
-    list.forEach((provider) => { for (const model of provider.models || []) { const option = element('option',null,provider.name + ' · ' + model); option.value = provider.id; option.dataset.model = model; select.append(option); } }); $('#providerStatus').textContent = tr('providerReady',{name:list.map((provider) => provider.name).join(', ')}); fillAiSeats();
+    list.forEach((provider) => { for (const model of provider.models || []) { const option = element('option',null,provider.name + ' · ' + model); option.value = provider.id; option.dataset.model = model; select.append(option); } });
+    const firstProvider = list.find((provider) => (provider.models || []).length);
+    if (firstProvider) { select.value = firstProvider.id; app.provider = selectedProvider(); }
+    $('#providerStatus').textContent = tr('providerReady',{name:firstProvider ? firstProvider.name + ' · ' + firstProvider.models[0] : list.map((provider) => provider.name).join(', ')}); fillAiSeats();
   } catch { /* The offline demo can run without any configured provider. */ }
 }
-function providerChoices(selected = 'offline', model = 'simulated') {
+function providerChoices(selected = null, model = null) {
   const options = [{id:'offline',name:tr('offlineModeShort'),models:['simulated']}];
   for (const provider of app.providers) options.push({id:provider.id,name:provider.name,models:provider.models || []});
-  return options.map((provider) => provider.models.map((candidate) => '<option value="' + escapeHtml(provider.id) + '" data-model="' + escapeHtml(candidate) + '" ' + (provider.id === selected && candidate === model ? 'selected' : '') + '>' + escapeHtml(provider.name + ' · ' + candidate) + '</option>').join('')).join('');
+  const defaultProvider = app.providers.find((provider) => (provider.models || []).length);
+  const selectedId = selected || defaultProvider?.id || 'offline';
+  const selectedModel = model || defaultProvider?.models?.[0] || 'simulated';
+  return options.map((provider) => provider.models.map((candidate) => '<option value="' + escapeHtml(provider.id) + '" data-model="' + escapeHtml(candidate) + '" ' + (provider.id === selectedId && candidate === selectedModel ? 'selected' : '') + '>' + escapeHtml(provider.name + ' · ' + candidate) + '</option>').join('')).join('');
 }
 function renderLobbySeats() {
   const humans = $('#humanCardForms'); if (humans) { const primary = $('#personaForm'); if (primary && primary.parentElement !== humans) humans.append(primary); if (primary) { primary.dataset.seatId = 'human-1'; const heading = primary.querySelector('.card-editor-heading strong'); if (heading) heading.textContent = tr('humanSeat',{index:1}); } humans.querySelectorAll('.seat-card-editor').forEach((node) => node.remove()); for (let index = 2; index <= app.humanSeats; index += 1) { const form = document.createElement('form'); form.className = 'card-editor seat-card-editor'; form.dataset.seatId = 'human-' + index; form.id = 'personaForm-' + index; form.innerHTML = '<div class="card-editor-heading"><strong>' + tr('humanSeat',{index}) + '</strong><span>PLAYER SUBMITTED</span></div>' + cardFields(index) + '<p class="card-hint">' + tr('personaHint') + '</p>'; humans.append(form); } }

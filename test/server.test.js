@@ -93,6 +93,46 @@ test('generate endpoint calls the configured provider APIs and returns extracted
   for (const call of calls) assert.equal(call.options.signal.aborted, false);
 });
 
+test('compatible provider supports the Responses API with storage disabled', async () => {
+  const env = {
+    MIDNIGHT_COMPATIBLE_API_KEY: 'responses-secret',
+    MIDNIGHT_COMPATIBLE_MODEL: 'gpt-6.1-sol',
+    MIDNIGHT_COMPATIBLE_BASE_URL: 'https://provider.example/v1',
+    MIDNIGHT_COMPATIBLE_WIRE_API: 'responses'
+  };
+  const calls = [];
+  const fetchImpl = async (input, options) => {
+    calls.push({ url: String(input), options });
+    return Response.json({
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'Responses reply' }] }]
+    });
+  };
+  await withServer({ env, fetchImpl }, async (origin) => {
+    const response = await fetch(`${origin}/api/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        providerId: 'compatible',
+        model: 'gpt-6.1-sol',
+        kind: 'speech',
+        locale: 'en',
+        context: { phase: 'cross', round: 2 }
+      })
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { text: 'Responses reply', providerId: 'compatible', model: 'gpt-6.1-sol' });
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://provider.example/v1/responses');
+  assert.equal(calls[0].options.headers.Authorization, 'Bearer responses-secret');
+  const requestBody = JSON.parse(calls[0].options.body);
+  assert.equal(requestBody.model, 'gpt-6.1-sol');
+  assert.equal(requestBody.store, false);
+  assert.equal(typeof requestBody.instructions, 'string');
+  assert.match(requestBody.input, /\"phase\":\"cross\"/);
+  assert.equal(requestBody.max_output_tokens, 1200);
+});
+
 test('generation refuses unconfigured model ids and sanitizes upstream errors', async () => {
   const env = { ANTHROPIC_API_KEY: 'secret', MIDNIGHT_ANTHROPIC_MODEL: 'claude-model' };
   let calls = 0;
