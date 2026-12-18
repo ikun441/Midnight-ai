@@ -10,6 +10,7 @@ import {
   resolveNight,
   resolveTieBreak,
   resolveVote,
+  scorePublicProof,
   validatePersonaCard
 } from '../src/game-engine.js';
 
@@ -91,6 +92,12 @@ test('persona cards are required and creation assigns a requested available role
   assert.equal(fixedRoles.roles.p1, 'seer');
   assert.equal(fixedRoles.roles.p2, 'guardian');
   assert.throws(() => game(7, 'wolf', 'role-conflict', { p1: 'seer', p2: 'seer' }), /available|conflict|quota/i);
+  const seats = Array.from({ length: 5 }, (_, index) => ({
+    id: `seat${index}`,
+    controller: index === 0 ? 'ai' : 'human',
+    card: card(index)
+  }));
+  assert.throws(() => createGame({ seats, humanSeatIds: ['seat0'], seed: 'controller-guard' }), /controlled by a human/);
 });
 
 test('hidden roles are visible only to the player and fellow wolves', () => {
@@ -133,6 +140,52 @@ test('five debate rounds require an eligible human and eligible AI speeches', ()
   assert.equal(afterDebate.phase, 'voting');
   assert.equal(afterDebate.feed.filter((event) => event.type === 'speech').length, 5 * 5);
   assert.throws(() => advanceDebate(afterDebate, { humanText: 'Too late.' }), /not accepting/);
+});
+
+test('multiple human seats must each submit a speech while legacy humanText stays compatible', () => {
+  const seats = Array.from({ length: 5 }, (_, index) => ({
+    id: `p${index}`,
+    controller: index < 2 ? 'human' : 'ai',
+    provider: index < 2 ? 'local' : 'offline',
+    model: index < 2 ? 'human' : 'simulated',
+    card: card(index)
+  }));
+  const initial = createGame({ seats, humanSeatIds: ['p0', 'p1'], seed: 'multi-human' });
+  assert.deepEqual(initial.humanSeatIds, ['p0', 'p1']);
+  assert.equal(initial.humanSeatId, 'p0');
+  const state = resolveNight(initial, {});
+  const botSpeeches = getAliveSeats(state)
+    .filter((seat) => seat.controller === 'ai')
+    .map((seat) => ({ seatId: seat.id, text: `Statement from ${seat.id}.` }));
+  assert.throws(() => advanceDebate(state, { humanText: 'Only one human spoke.', botSpeeches }), /Every active human/);
+  const advanced = advanceDebate(state, {
+    humanSpeeches: { p0: 'Human one evidence.', p1: 'Human two evidence.' },
+    botSpeeches
+  });
+  assert.equal(advanced.phase, 'cross');
+  assert.equal(advanced.feed.filter((event) => event.type === 'speech').length, 5);
+});
+
+test('a guardian cannot protect the same target on consecutive nights', () => {
+  const initial = game(7, 'guardian', 'guardian-repeat');
+  const guardianSeatId = Object.keys(initial.roles).find((id) => initial.roles[id] === 'guardian');
+  const targetId = nonWolfTarget(initial, [guardianSeatId]);
+  const firstNight = resolveNight(initial, {
+    attackSeatId: targetId,
+    guardSeatId: targetId,
+    guardianSeatId
+  });
+  assert.equal(firstNight.seats.find((seat) => seat.id === targetId).alive, true);
+  const secondNightState = structuredClone(firstNight);
+  secondNightState.phase = 'night';
+  secondNightState.round += 1;
+  assert.throws(
+    () => resolveNight(secondNightState, { attackSeatId: targetId, guardSeatId: targetId, guardianSeatId }),
+    /consecutive nights/
+  );
+  const nextTarget = nonWolfTarget(secondNightState, [guardianSeatId, targetId]);
+  const thirdNight = resolveNight(secondNightState, { attackSeatId: nextTarget, guardSeatId: nextTarget, guardianSeatId });
+  assert.equal(thirdNight.seats.find((seat) => seat.id === nextTarget).alive, true);
 });
 
 test('votes reject omissions and self-votes, and a tie-break can eliminate only a tied candidate', () => {
@@ -226,6 +279,30 @@ test('ratings are bound to unique, living peer raters during voting and leave so
   assert.equal(state.roundRatings[targetId], undefined);
   assert.equal(state.scores[targetId], 0, 'rating must leave the input state unchanged');
   assert.throws(() => applyRatings(rated, {}), /already been resolved/);
+});
+
+test('proof scoring rewards public evidence, questions, revisions, interaction, and coverage', () => {
+  let state = resolveNight(game(5), {});
+  state = advanceDebate(state, {
+    humanText: 'I correct my first read. The public timeline and Player 1 record raise a question: why?',
+    botSpeeches: getAliveSeats(state).filter((seat) => seat.controller === 'ai').map((seat) => ({ seatId: seat.id, text: `Evidence from the record for ${seat.id}.` }))
+  });
+  const target = state.humanSeatId;
+  const firstRoundProof = scorePublicProof(state, target);
+  assert.ok(firstRoundProof.evidence > 0);
+  assert.ok(firstRoundProof.questions > 0);
+  assert.ok(firstRoundProof.revisions > 0);
+  assert.ok(firstRoundProof.interaction > 0);
+  assert.equal(firstRoundProof.consistency, 4);
+
+  for (const phase of DEBATE_PHASES.slice(1)) {
+    const botSpeeches = getAliveSeats(state).filter((seat) => seat.controller === 'ai').map((seat) => ({ seatId: seat.id, text: `Evidence for ${phase} from ${seat.id}.` }));
+    state = advanceDebate(state, { humanText: `The record supports this ${phase} question.`, botSpeeches });
+  }
+  const rated = applyRatings(state, {});
+  assert.ok(rated.roundRatings[target].proof > firstRoundProof.total);
+  assert.deepEqual(rated.roundRatings[target].proofBreakdown, scorePublicProof(state, target));
+  assert.equal(rated.proofScores[target], rated.roundRatings[target].proof);
 });
 
 test('an eight-seat game advances through successive rounds until only the final two remain', () => {

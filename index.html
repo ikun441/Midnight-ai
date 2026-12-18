@@ -49,11 +49,14 @@
               </div>
               <p class="card-hint" data-i18n="personaHint">公开档案由你填写，全体可见。设定为虚构资料，不用于验证现实身份。</p>
             </form>
-            <div class="setting-row"><label for="opponentCount" data-i18n="opponents">对手席位</label><div class="stepper"><button data-step="-1" aria-label="减少席位">−</button><output id="opponentCountValue">7</output><button data-step="1" aria-label="增加席位">+</button></div></div>
+            <div class="setting-row"><label for="opponentCount" data-i18n="opponents">总席位</label><div class="stepper"><button data-step="-1" aria-label="减少席位">−</button><output id="opponentCountValue">8</output><button data-step="1" aria-label="增加席位">+</button></div></div>
+            <div class="setting-row"><label for="humanSeatCount" data-i18n="humanSeats">真人席位</label><div class="stepper"><button data-human-step="-1" aria-label="减少真人席位">−</button><output id="humanSeatCountValue">1</output><button data-human-step="1" aria-label="增加真人席位">+</button></div></div>
+            <div class="seat-config" id="humanCardForms"></div>
             <div class="setting-row"><label for="humanRole" data-i18n="yourRole">我的隐藏身份</label><select id="humanRole"><option value="random" data-i18n="randomRole">随机分配</option><option value="wolf" data-i18n="wolfRole">狼人</option><option value="seer" data-i18n="seerRole">预言家</option><option value="guardian" data-i18n="guardianRole">守卫</option><option value="villager" data-i18n="villagerRole">村民</option></select></div>
             <div class="setting-row"><label for="aiRoleTarget" data-i18n="aiRoleTarget">指定 AI 席位身份</label><select id="aiRoleTarget"><option value="random" data-i18n="randomRole">随机分配</option></select></div>
             <div class="setting-row"><label for="aiRole" data-i18n="aiRole">AI 的隐藏身份</label><select id="aiRole"><option value="random" data-i18n="randomRole">随机分配</option><option value="wolf" data-i18n="wolfRole">狼人</option><option value="seer" data-i18n="seerRole">预言家</option><option value="guardian" data-i18n="guardianRole">守卫</option><option value="villager" data-i18n="villagerRole">村民</option></select></div>
             <div class="setting-row ai-setting"><div class="setting-label"><label for="providerSelect" data-i18n="aiProvider">AI 服务</label><small id="providerStatus" data-i18n="offlineMode">离线体验模式 · 自动使用模拟玩家</small></div><select id="providerSelect"><option value="offline" data-i18n="offlineModeShort">模拟玩家</option><option value="compatible" hidden>OpenAI compatible</option><option value="anthropic" hidden>Anthropic</option><option value="google" hidden>Google</option></select></div>
+            <div class="seat-config" id="aiSeatConfigs"></div>
             <div class="setting-note"><span>✳</span><span data-i18n="roleModeNote">游戏内身份可以指定或随机。狼人阵营至少一席，超过 6 人时两席。</span></div>
             <button class="primary-button start-button" id="startGameButton"><span data-i18n="dealCards">发放身份，开局</span><span class="button-arrow">↗</span></button>
           </div>

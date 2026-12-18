@@ -77,11 +77,31 @@ function finishIfTwo(state) {
   return false;
 }
 
-export function createGame({ seats, humanSeatId, rolePreference = 'random', roleAssignments = {}, seed = 'midnight-demo' }) {
+export function createGame({
+  seats,
+  humanSeatId,
+  humanSeatIds = null,
+  rolePreference = 'random',
+  roleAssignments = {},
+  seed = 'midnight-demo'
+}) {
   if (!Array.isArray(seats) || seats.length < 5 || seats.length > 12) throw new Error('A game needs 5 to 12 seats.');
   const ids = new Set(seats.map((seat) => seat.id));
   if (ids.size !== seats.length) throw new Error('Seat ids must be unique.');
-  if (!ids.has(humanSeatId)) throw new Error('The human seat must exist.');
+  if (humanSeatIds !== null && !Array.isArray(humanSeatIds)) throw new Error('humanSeatIds must be an array.');
+  const inferredHumanSeatIds = seats.filter((seat) => seat.controller !== 'ai').map((seat) => seat.id);
+  const activeHumanSeatIds = humanSeatIds === null
+    ? (humanSeatId ? [humanSeatId] : inferredHumanSeatIds)
+    : [...new Set(humanSeatIds)];
+  if (activeHumanSeatIds.length === 0) throw new Error('At least one human seat is required.');
+  if (activeHumanSeatIds.some((seatId) => !ids.has(seatId))) throw new Error('Every human seat must exist.');
+  if (activeHumanSeatIds.some((seatId) => seats.find((seat) => seat.id === seatId)?.controller === 'ai')) {
+    throw new Error('Every human seat must be controlled by a human.');
+  }
+  if (humanSeatId !== undefined && humanSeatId !== null && !activeHumanSeatIds.includes(humanSeatId)) {
+    throw new Error('The primary human seat must be included in humanSeatIds.');
+  }
+  const primaryHumanSeatId = humanSeatId || activeHumanSeatIds[0];
   for (const seat of seats) {
     const validation = validatePersonaCard(seat.card);
     if (!validation.valid) throw new Error('Every seat must submit a valid persona card.');
@@ -93,7 +113,7 @@ export function createGame({ seats, humanSeatId, rolePreference = 'random', role
   const assigned = Array(seats.length).fill(null);
   const remainingRoles = [...rolePool];
   const requestedRoles = { ...roleAssignments };
-  if (rolePreference !== 'random') requestedRoles[humanSeatId] = rolePreference;
+  if (rolePreference !== 'random') requestedRoles[primaryHumanSeatId] = rolePreference;
   for (const [seatId, desiredRole] of Object.entries(requestedRoles)) {
     const seatIndex = seats.findIndex((seat) => seat.id === seatId);
     if (seatIndex < 0 || !ROLE_META[desiredRole]) throw new Error('The selected role assignment is invalid.');
@@ -110,7 +130,8 @@ export function createGame({ seats, humanSeatId, rolePreference = 'random', role
     round: 1,
     seats: seats.map((seat) => ({ ...seat, alive: true })),
     roles: Object.fromEntries(seats.map((seat, index) => [seat.id, assigned[index]])),
-    humanSeatId,
+    humanSeatId: primaryHumanSeatId,
+    humanSeatIds: [...activeHumanSeatIds],
     seed: String(seed),
     randomState: hashSeed(seed),
     winners: [],
@@ -119,6 +140,7 @@ export function createGame({ seats, humanSeatId, rolePreference = 'random', role
     events: [],
     feed: [],
     scores: Object.fromEntries(seats.map((seat) => [seat.id, 0])),
+    proofScores: Object.fromEntries(seats.map((seat) => [seat.id, 0])),
     roundActivity: {},
     roundRatings: {}
   };
@@ -132,7 +154,10 @@ export function getRoleForViewer(state, seatId, viewerSeatId) {
   return null;
 }
 
-export function resolveNight(state, { attackSeatId = null, guardSeatId = null } = {}) {
+export function resolveNight(
+  state,
+  { attackSeatId = null, guardSeatId = null, guardianSeatId = null } = {}
+) {
   if (state.status !== 'in_progress' || state.phase !== 'night') throw new Error('Night actions are closed.');
   const next = structuredClone(state);
   const alive = aliveSeats(next);
@@ -141,9 +166,28 @@ export function resolveNight(state, { attackSeatId = null, guardSeatId = null } 
     const target = alive.find((seat) => seat.id === attackSeatId);
     if (!target || next.roles[attackSeatId] === 'wolf' || !wolvesAlive) throw new Error('The night target is not eligible.');
   }
-  if (guardSeatId !== null && !alive.some((seat) => seat.id === guardSeatId)) throw new Error('The guard target is not alive.');
-  addEvent(next, 'night_resolved', { protected: Boolean(attackSeatId && attackSeatId === guardSeatId) });
-  if (attackSeatId && attackSeatId !== guardSeatId) {
+  let activeGuardianId = guardianSeatId;
+  const aliveGuardians = alive.filter((seat) => next.roles[seat.id] === 'guardian');
+  if (activeGuardianId !== null) {
+    const guardian = alive.find((seat) => seat.id === activeGuardianId);
+    if (!guardian || next.roles[activeGuardianId] !== 'guardian') throw new Error('The guardian is not eligible.');
+  } else if (guardSeatId !== null && aliveGuardians.length === 1) {
+    activeGuardianId = aliveGuardians[0].id;
+  }
+  if (guardSeatId !== null) {
+    if (!alive.some((seat) => seat.id === guardSeatId)) throw new Error('The guard target is not alive.');
+    if (activeGuardianId === null) throw new Error('The guardian is not eligible.');
+    const lastGuardTargetByGuardian = next.lastGuardTargetByGuardian || {};
+    if (lastGuardTargetByGuardian[activeGuardianId] === guardSeatId) {
+      throw new Error('The guardian cannot protect the same target on consecutive nights.');
+    }
+    lastGuardTargetByGuardian[activeGuardianId] = guardSeatId;
+    next.lastGuardTargetByGuardian = lastGuardTargetByGuardian;
+    next.lastGuardSeatId = guardSeatId;
+  }
+  const protectedTarget = Boolean(attackSeatId && attackSeatId === guardSeatId);
+  addEvent(next, 'night_resolved', { protected: protectedTarget, guardianSeatId: activeGuardianId });
+  if (attackSeatId && !protectedTarget) {
     const target = next.seats.find((seat) => seat.id === attackSeatId);
     target.alive = false;
     addEvent(next, 'player_eliminated', { seatId: target.id, source: 'night' });
@@ -155,20 +199,40 @@ export function resolveNight(state, { attackSeatId = null, guardSeatId = null } 
   return next;
 }
 
-export function advanceDebate(state, { humanText, botSpeeches = [] }) {
+export function advanceDebate(
+  state,
+  { humanText, humanSpeeches = {}, speeches = null, botSpeeches = [] } = {}
+) {
   if (state.status !== 'in_progress' || !DEBATE_PHASES.includes(state.phase)) throw new Error('Debate is not accepting speeches.');
   const next = structuredClone(state);
   const phase = next.phase;
   const maximum = MAX_TEXT[phase];
-  const human = next.seats.find((seat) => seat.id === next.humanSeatId);
+  const humanSeatIds = Array.isArray(next.humanSeatIds) && next.humanSeatIds.length
+    ? next.humanSeatIds
+    : [next.humanSeatId];
+  const humanSubmissions = new Map();
+  if (Array.isArray(humanSpeeches)) {
+    for (const speech of humanSpeeches) {
+      if (speech?.seatId) humanSubmissions.set(speech.seatId, speech.text);
+    }
+  } else if (humanSpeeches && typeof humanSpeeches === 'object') {
+    for (const [seatId, text] of Object.entries(humanSpeeches)) humanSubmissions.set(seatId, text);
+  }
+  if (humanText !== null && humanText !== undefined && !humanSubmissions.has(next.humanSeatId)) {
+    humanSubmissions.set(next.humanSeatId, humanText);
+  }
+  const allSpeeches = speeches || botSpeeches;
   const speakers = [];
-  if (human?.alive && humanText !== null && humanText !== undefined) {
-    const text = String(humanText).trim();
+  for (const humanSeatId of humanSeatIds) {
+    const human = next.seats.find((seat) => seat.id === humanSeatId);
+    if (!human?.alive) continue;
+    if (!humanSubmissions.has(humanSeatId)) throw new Error('Every active human must submit a speech.');
+    const text = String(humanSubmissions.get(humanSeatId) || '').trim();
     if (!text || text.length > maximum) throw new Error('The speech is empty or too long.');
     speakers.push({ seatId: human.id, text });
   }
   const seen = new Set(speakers.map((speaker) => speaker.seatId));
-  for (const speech of botSpeeches) {
+  for (const speech of allSpeeches) {
     const seat = next.seats.find((item) => item.id === speech.seatId);
     if (!seat || !seat.alive || seen.has(seat.id) || seat.controller !== 'ai') throw new Error('The AI speaker is not eligible.');
     const text = String(speech.text || '').trim();
@@ -176,7 +240,6 @@ export function advanceDebate(state, { humanText, botSpeeches = [] }) {
     seen.add(seat.id);
     speakers.push({ seatId: seat.id, text, source: speech.source === 'model' ? 'model' : 'simulation' });
   }
-  if (human?.alive && !seen.has(human.id)) throw new Error('The active human must submit a speech.');
   if (speakers.length === 0) throw new Error('At least one participant must speak.');
   for (const speaker of speakers) {
     next.feed.push({ type: 'speech', seatId: speaker.seatId, phase, text: speaker.text, source: speaker.source || 'human', round: next.round });
@@ -275,6 +338,37 @@ function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+const PROOF_MARKERS = {
+  evidence: /(?:evidence|record|timeline|fact|because|source|round|night|vote|event|log|证据|记录|时间线|事实|因为|来源|轮|昨夜|投票|事件)/giu,
+  questions: /(?:\?|？|why|how|what|who|which|为何|为什么|如何|谁|哪一条)/giu,
+  revisions: /(?:correct|revise|change|admit|retract|wrong|update|纠正|修正|承认|改变|收回|我错了|补充)/giu
+};
+
+function countMarkers(text, pattern) {
+  return [...String(text || '').matchAll(pattern)].length;
+}
+
+/**
+ * Score only observable in-game debate behavior. It never estimates a player's
+ * real identity, model origin, latency, accent, or writing style.
+ */
+export function scorePublicProof(state, seatId) {
+  const speeches = state.feed.filter((item) => item.type === 'speech' && item.round === state.round && item.seatId === seatId);
+  const text = speeches.map((item) => item.text).join(' ');
+  const evidence = Math.min(25, countMarkers(text, PROOF_MARKERS.evidence) * 5);
+  const questions = Math.min(15, countMarkers(text, PROOF_MARKERS.questions) * 5);
+  const revisions = Math.min(15, countMarkers(text, PROOF_MARKERS.revisions) * 7);
+  const otherNames = state.seats
+    .filter((seat) => seat.id !== seatId)
+    .flatMap((seat) => [seat.id, seat.card?.name])
+    .filter(Boolean);
+  const interaction = Math.min(15, otherNames.reduce((count, name) => count + (text.includes(String(name)) ? 1 : 0), 0) * 5);
+  const phaseCoverage = Math.min(DEBATE_PHASES.length, new Set(speeches.map((item) => item.phase)).size);
+  const consistency = Math.round((phaseCoverage / DEBATE_PHASES.length) * 20);
+  const total = evidence + questions + revisions + interaction + consistency;
+  return { evidence, questions, revisions, interaction, consistency, total };
+}
+
 export function applyRatings(state, ratings = {}) {
   if (state.status !== 'in_progress') throw new Error('This game is already finished.');
   if (state.phase !== 'voting') throw new Error('Ratings can only be resolved before voting.');
@@ -309,8 +403,12 @@ export function applyRatings(state, ratings = {}) {
     const completed = Object.values(next.roundActivity[target.id] || {}).filter(Boolean).length;
     const objective = Math.min(15, completed * 3);
     bucket.participation = objective;
+    const proof = scorePublicProof(next, target.id);
+    bucket.proof = proof.total;
+    bucket.proofBreakdown = proof;
     bucket.total = Math.round((subjective + objective) * 10) / 10;
     next.roundRatings[target.id] = bucket;
+    next.proofScores[target.id] = Math.round(((next.proofScores[target.id] || 0) + proof.total) * 10) / 10;
     next.scores[target.id] = Math.round(((next.scores[target.id] || 0) + bucket.total) * 10) / 10;
   }
   addEvent(next, 'ratings_resolved', { seatCount: alive.length });

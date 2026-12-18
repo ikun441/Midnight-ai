@@ -2,7 +2,7 @@ import { ROLE_META, DEBATE_PHASES, createGame, validatePersonaCard, resolveNight
 import { translate } from './translations.js';
 
 const $ = (selector) => document.querySelector(selector);
-const app = { locale: 'zh', seats: 7, state: null, humanId: 'human', providers: [], provider: null, privateFacts: {}, busy: false, token: 0 };
+const app = { locale: 'zh', seats: 8, humanSeats: 1, state: null, humanId: 'human-1', activeHumanId: 'human-1', providers: [], provider: null, seatProviders: {}, privateFacts: {}, pendingHumanTexts: {}, pendingVotes: {}, pendingNight: {}, busy: false, token: 0 };
 const caps = { opening:800, cross:500, rebuttal1:500, rebuttal2:500, closing:300 };
 const profiles = [
   ['赵星野 / Zhao Xingye',34,'Aquarius','ENTP','纪录片导演 / Documentary director','拍下第一次相互怀疑的瞬间。 / Capture the first moment of doubt.','用问题代替判断。 / Ask before judging.'],
@@ -15,19 +15,29 @@ const profiles = [
 ];
 const tr = (key, vars = {}) => Object.entries(vars).reduce((text, [name, value]) => text.replaceAll('{' + name + '}', String(value)), translate(app.locale, key));
 const alive = () => getAliveSeats(app.state);
-const humanAlive = () => alive().some((seat) => seat.id === app.humanId);
-const role = () => app.state.roles[app.humanId];
+const humanSeats = () => app.state ? app.state.seats.filter((seat) => seat.controller === 'human') : [];
+const humanAliveSeats = () => humanSeats().filter((seat) => seat.alive);
+const humanAlive = () => humanAliveSeats().length > 0;
+const activeHuman = () => humanSeats().find((seat) => seat.id === app.activeHumanId) || humanAliveSeats()[0] || null;
+const role = (seatId = app.activeHumanId) => app.state?.roles[seatId];
 const roleName = (name) => ROLE_META[name]?.[app.locale] || name;
 const phaseName = (phase) => tr(({night:'nightLabel',opening:'openingLabel',cross:'crossLabel',rebuttal1:'rebuttal1Label',rebuttal2:'rebuttal2Label',closing:'closingLabel',voting:'votingLabel',tie_break:'tieLabel',finished:'winTitle'})[phase] || 'nightLabel');
 const promptKey = (phase) => ({opening:'phasePrompt',cross:'crossPrompt',rebuttal1:'rebuttalPrompt',rebuttal2:'rebuttalPrompt',closing:'closingPrompt'})[phase];
 function element(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = String(text); return node; }
 function toast(text) { const node = element('div','toast',text); $('#toastRegion').append(node); setTimeout(() => node.remove(),4200); }
 function sampleCard(profile,index) { return {schema_version:1,locale:'bilingual',name:profile[0] + (index >= profiles.length ? ' ' + (index + 1) : ''),age:profile[1],zodiac:profile[2],mbti:profile[3],occupation:profile[4],background:app.locale === 'zh' ? '每晚 11:47，镇上的灯都会闪一下。' : 'At 11:47 each night, the town lights flicker.',motive:profile[5],values:['evidence','loyalty'],voice:profile[6]}; }
-function ownCard() { const data = Object.fromEntries(new FormData($('#personaForm')).entries()); return {schema_version:1,locale:'bilingual',name:data.name.trim(),age:Number(data.age),zodiac:data.zodiac,mbti:data.mbti.trim().toUpperCase(),occupation:data.occupation.trim(),background:data.background.trim(),motive:data.motive.trim(),values:['evidence','loyalty'],voice:data.voice.trim()}; }
+function cardFromForm(form) { const data = Object.fromEntries(new FormData(form).entries()); return {schema_version:1,locale:'bilingual',name:String(data.name || '').trim(),age:Number(data.age),zodiac:String(data.zodiac || '').trim(),mbti:String(data.mbti || '').trim().toUpperCase(),occupation:String(data.occupation || '').trim(),background:String(data.background || '').trim(),motive:String(data.motive || '').trim(),values:['evidence','loyalty'],voice:String(data.voice || '').trim()}; }
+function escapeHtml(value) { return String(value ?? '').replace(/[&<>\"']/g, (character) => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[character])); }
+function cardFields(index, card = null) {
+  const source = card || {name:index === 1 ? '林雾 / Lin Wu' : '', age:index === 1 ? 29 : 25 + index, zodiac:'scorpio', mbti:'INTJ', occupation:index === 1 ? '夜班档案管理员 / Night archivist' : '', background:index === 1 ? '习惯记录每次停电前后的细节。 / Keeps notes on what happens before and after every blackout.' : '', motive:index === 1 ? '找出是谁改写了城镇的历史。 / Find who rewrote the town’s history.' : '', voice:index === 1 ? '先复述事实，再提出一个尖锐问题。 / Restate facts, then ask one pointed question.' : ''};
+  return '<div class="card-grid"><div class="card-field"><label>' + tr('name') + '</label><input class="card-input" name="name" maxlength="32" required value="' + escapeHtml(source.name) + '"></div><div class="card-field"><label>' + tr('age') + '</label><input class="card-input" name="age" type="number" min="0" max="120" required value="' + escapeHtml(source.age) + '"></div><div class="card-field"><label>' + tr('zodiac') + '</label><select class="card-input" name="zodiac"><option value="scorpio" ' + (source.zodiac === 'scorpio' ? 'selected' : '') + '>天蝎座 / Scorpio</option><option value="aries" ' + (source.zodiac === 'aries' ? 'selected' : '') + '>白羊座 / Aries</option><option value="taurus" ' + (source.zodiac === 'taurus' ? 'selected' : '') + '>金牛座 / Taurus</option><option value="gemini" ' + (source.zodiac === 'gemini' ? 'selected' : '') + '>双子座 / Gemini</option><option value="cancer" ' + (source.zodiac === 'cancer' ? 'selected' : '') + '>巨蟹座 / Cancer</option><option value="leo" ' + (source.zodiac === 'leo' ? 'selected' : '') + '>狮子座 / Leo</option><option value="virgo" ' + (source.zodiac === 'virgo' ? 'selected' : '') + '>处女座 / Virgo</option><option value="libra" ' + (source.zodiac === 'libra' ? 'selected' : '') + '>天秤座 / Libra</option><option value="sagittarius" ' + (source.zodiac === 'sagittarius' ? 'selected' : '') + '>射手座 / Sagittarius</option><option value="capricorn" ' + (source.zodiac === 'capricorn' ? 'selected' : '') + '>摩羯座 / Capricorn</option><option value="aquarius" ' + (source.zodiac === 'aquarius' ? 'selected' : '') + '>水瓶座 / Aquarius</option><option value="pisces" ' + (source.zodiac === 'pisces' ? 'selected' : '') + '>双鱼座 / Pisces</option></select></div><div class="card-field"><label>' + tr('mbti') + '</label><input class="card-input" name="mbti" maxlength="16" required value="' + escapeHtml(source.mbti) + '"></div><div class="card-field wide"><label>' + tr('occupation') + '</label><input class="card-input" name="occupation" maxlength="60" required value="' + escapeHtml(source.occupation) + '"></div><div class="card-field wide"><label>' + tr('background') + '</label><textarea class="card-input" name="background" maxlength="500">' + escapeHtml(source.background) + '</textarea></div><div class="card-field wide"><label>' + tr('motive') + '</label><input class="card-input" name="motive" maxlength="240" required value="' + escapeHtml(source.motive) + '"></div><div class="card-field wide"><label>' + tr('voice') + '</label><input class="card-input" name="voice" maxlength="240" required value="' + escapeHtml(source.voice) + '"></div></div>';
+}
 
 function lang(locale) {
   app.locale = locale; document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en'; document.title = locale === 'zh' ? 'Midnight-ai · 最后两席' : 'Midnight-ai · Last Two Standing';
   document.querySelectorAll('[data-i18n]').forEach((node) => { node.textContent = tr(node.dataset.i18n); });
+  document.querySelectorAll('[data-step]').forEach((button) => { button.setAttribute('aria-label', tr(Number(button.dataset.step) < 0 ? 'decreaseSeats' : 'increaseSeats')); });
+  document.querySelectorAll('[data-human-step]').forEach((button) => { button.setAttribute('aria-label', tr(Number(button.dataset.humanStep) < 0 ? 'decreaseHumanSeats' : 'increaseHumanSeats')); });
   $('.lang-current').textContent = locale === 'zh' ? '中' : 'EN'; $('.lang-other').textContent = locale === 'zh' ? 'EN' : '中';
   $('#languageToggle').setAttribute('aria-label',locale === 'zh' ? 'Switch to English' : '切换至中文');
   if (!app.state) fillAiSeats();
@@ -35,7 +45,11 @@ function lang(locale) {
 }
 async function generate(kind,context,locale = app.locale) {
   if (!app.provider) throw new Error('offline_mode');
-  const response = await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({providerId:app.provider.id,model:app.provider.model,kind,locale,context}),signal:AbortSignal.timeout(25000)});
+  return generateForProvider(app.provider,kind,context,locale);
+}
+async function generateForProvider(provider,kind,context,locale = app.locale) {
+  if (!provider || provider.id === 'offline') throw new Error('offline_mode');
+  const response = await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({providerId:provider.id,model:provider.model,kind,locale,context}),signal:AbortSignal.timeout(25000)});
   if (!response.ok) throw new Error('provider_unavailable'); const payload = await response.json();
   if (typeof payload.text !== 'string' || !payload.text.trim()) throw new Error('empty_reply'); return payload.text.trim();
 }
@@ -45,29 +59,48 @@ function publicContext(extra = {}) {
 }
 async function moderator(fallback) { if (!app.provider) return tr(fallback); try { return (await generate('moderator',publicContext())).slice(0,700); } catch { return tr(fallback); } }
 function selectedProvider() { const option = $('#providerSelect').selectedOptions[0]; const provider = app.providers.find((item) => item.id === option.value); return provider ? {...provider,model:option.dataset.model} : null; }
+function providerForSeat(seat) { return seat?.controller === 'ai' ? (app.seatProviders[seat.id] || (seat.provider && seat.provider !== 'offline' ? {id:seat.provider,model:seat.model} : null)) : null; }
+async function generateForSeat(seat,kind,context) { const provider = providerForSeat(seat); if (!provider) throw new Error('offline_mode'); return generateForProvider(provider,kind,context); }
 async function start() {
-  if (!$('#personaForm').reportValidity()) return;
-  const card = ownCard(); if (!validatePersonaCard(card).valid) return toast(tr('invalidSpeech')); $('#startGameButton').disabled = true;
+  const forms = [...document.querySelectorAll('#humanCardForms form')]; if (forms.some((form) => !form.reportValidity())) return;
+  const humanCards = forms.map((form) => ({id:form.dataset.seatId,card:cardFromForm(form)})); const invalid = humanCards.find(({card}) => !validatePersonaCard(card).valid); if (invalid) return toast(tr('invalidSpeech')); $('#startGameButton').disabled = true;
   try {
-    const seats = [{id:'human',card,controller:'human',provider:'local',model:'player'}];
-    for (let i = 0; i < app.seats; i += 1) seats.push({id:'bot-' + (i + 1),card:sampleCard(profiles[i % profiles.length],i),controller:'ai',provider:'offline',model:'simulated'});
+    const seats = humanCards.map(({id,card}) => ({id,card,controller:'human',provider:'local',model:'player'})); const aiCount = app.seats - app.humanSeats; for (let i = 0; i < aiCount; i += 1) seats.push({id:'bot-' + (i + 1),card:sampleCard(profiles[i % profiles.length],i),controller:'ai',provider:'offline',model:'simulated'});
     const aiRole = $('#aiRole').value, target = $('#aiRoleTarget').value, assignments = {};
     if (aiRole !== 'random') { if (target === 'random') throw new Error(tr('roleSelectError')); assignments[target] = aiRole; }
-    const options = {seats,humanSeatId:'human',rolePreference:$('#humanRole').value,roleAssignments:assignments,seed:'midnight-' + Date.now() + '-' + Math.random()};
+    const options = {seats,humanSeatId:'human-1',humanSeatIds:humanCards.map(({id}) => id),rolePreference:$('#humanRole').value,roleAssignments:assignments,seed:'midnight-' + Date.now() + '-' + Math.random()};
     createGame(options); // Validate role quotas before making model requests.
-    app.provider = selectedProvider();
-    if (app.provider) {
+    app.seatProviders = {}; document.querySelectorAll('.ai-provider-select').forEach((select) => { const option = select.selectedOptions[0]; app.seatProviders[select.closest('.ai-seat-config').dataset.seatId] = option ? {id:option.value,model:option.dataset.model || 'simulated'} : null; }); app.provider = selectedProvider();
+    const configuredProviders = Object.values(app.seatProviders).filter((provider) => provider && provider.id !== 'offline');
+    if (configuredProviders.length) {
       $('#providerStatus').textContent = tr('startingGame');
-      const results = await Promise.all(seats.slice(1).map(async (seat) => {
-        try { const draft = parseJson(await generate('persona',{task:'Submit your own fictional public persona using this common schema.',schema:seat.card})); if (!validatePersonaCard(draft).valid) return false; seat.card = {...draft,schema_version:1,locale:'bilingual'}; seat.provider = app.provider.id; seat.model = app.provider.model; return true; } catch { return false; }
+      const results = await Promise.all(seats.filter((seat) => seat.controller === 'ai').map(async (seat) => {
+        const provider = app.seatProviders[seat.id]; if (!provider || provider.id === 'offline') return true; try { const draft = parseJson(await generateForProvider(provider,'persona',{task:'Submit your own fictional public persona using this common schema.',schema:seat.card})); if (!validatePersonaCard(draft).valid) return false; seat.card = {...draft,schema_version:1,locale:'bilingual'}; seat.provider = provider.id; seat.model = provider.model; return true; } catch { return false; }
       }));
       if (results.some((ok) => !ok)) toast(tr('providerSetupFailed'));
     }
-    app.state = createGame(options); app.token += 1; app.privateFacts = {}; app.busy = false; $('#lobbyView').hidden = true; $('#gameView').hidden = false;
-    app.state.feed.push({type:'notice',seatId:'human',text:tr('yourIdentity') + ' · ' + roleName(role()),round:1}); render(); schedule(night,250);
+    app.state = createGame({...options,seats}); app.humanId = 'human-1'; app.activeHumanId = app.humanId; app.token += 1; app.privateFacts = {}; app.pendingHumanTexts = {}; app.pendingVotes = {}; app.pendingNight = {}; app.busy = false; $('#lobbyView').hidden = true; $('#gameView').hidden = false;
+    app.state.feed.push({type:'notice',seatId:app.humanId,text:tr('yourIdentity') + ' · ' + roleName(role()),round:1}); render(); schedule(night,250);
   } catch (error) { toast(error.message || tr('roleSelectError')); } finally { $('#startGameButton').disabled = false; }
 }
 function schedule(callback,delay = 180) { const token = app.token; setTimeout(() => { if (token === app.token && app.state?.status === 'in_progress') callback(); },delay); }
+function humanActorsForNight() { return humanAliveSeats().filter((seat) => ['wolf','seer','guardian'].includes(app.state.roles[seat.id])); }
+function resetHumanTurn(kind) {
+  if (kind === 'speech') app.pendingHumanTexts = {};
+  if (kind === 'vote') app.pendingVotes = {};
+  if (kind === 'night') app.pendingNight = {};
+  const actors = kind === 'night' ? humanActorsForNight() : humanAliveSeats();
+  app.activeHumanId = actors[0]?.id || app.humanId;
+}
+function nextPendingHuman(kind, pending) {
+  const actors = kind === 'night' ? humanActorsForNight() : humanAliveSeats();
+  return actors.find((seat) => pending[seat.id] === undefined) || null;
+}
+function advanceHumanTurn(kind, pending) {
+  const next = nextPendingHuman(kind, pending);
+  if (next) { app.activeHumanId = next.id; return true; }
+  return false;
+}
 function render() {
   if (!app.state) return; $('#aliveCount').textContent = alive().length; $('#totalCount').textContent = app.state.seats.length;
   $('#phaseLabel').textContent = phaseName(app.state.phase); $('#roundLabel').textContent = (app.locale === 'zh' ? '第 ' : 'ROUND ') + String(app.state.round).padStart(2,'0') + (app.locale === 'zh' ? ' 轮' : '');
@@ -78,12 +111,12 @@ function renderPlayers() {
   const list = $('#playerList'); list.replaceChildren();
   app.state.seats.forEach((seat,index) => {
     const button = element('button','player-row' + (seat.alive ? '' : ' dead')); button.type = 'button';
-    const token = element('span','player-token ' + (seat.controller === 'human' ? 'human' : 'bot') + (getRoleForViewer(app.state,seat.id,app.humanId) === 'wolf' ? ' wolf' : ''),seat.controller === 'human' ? 'L' : String(index).padStart(2,'0'));
-    const info = element('span','player-info'); info.append(element('span','player-name',seat.card.name),element('span','player-sub',seat.controller === 'human' ? tr('you') : seat.provider === 'offline' ? 'AI · SIMULATED' : seat.provider.toUpperCase() + ' · ' + seat.model));
+    const token = element('span','player-token ' + (seat.controller === 'human' ? 'human' : 'bot') + (getRoleForViewer(app.state,seat.id,app.activeHumanId) === 'wolf' ? ' wolf' : ''),seat.controller === 'human' ? 'H' : String(index).padStart(2,'0'));
+    const info = element('span','player-info'); info.append(element('span','player-name',seat.card.name),element('span','player-sub',seat.controller === 'human' ? (seat.id === app.activeHumanId ? tr('turnFor',{name:tr('you')}) : tr('human')) : seat.provider === 'offline' ? 'AI · SIMULATED' : seat.provider.toUpperCase() + ' · ' + seat.model));
     button.append(token,info,element('span','player-state',seat.alive ? String(app.state.scores[seat.id] || 0) : '×')); button.onclick = () => persona(seat.id); list.append(button);
   });
 }
-function renderRole() { const node = $('#roleCard'); node.replaceChildren(); node.append(element('div','role-top',tr('yourIdentity')),element('div','role-title',roleName(role())),element('div','role-desc',tr(role() + 'Desc'))); }
+function renderRole() { const node = $('#roleCard'); node.replaceChildren(); const seat = activeHuman(); if (!seat) return; node.append(element('div','role-top',tr('yourIdentity') + ' · ' + seat.card.name),element('div','role-title',roleName(role(seat.id))),element('div','role-desc',tr(role(seat.id) + 'Desc'))); }
 function systemText(item) { return item.text || (item.event === 'night_safe' ? tr('noElimination') : item.event === 'night_death' ? tr('nightDeath',{name:app.state.seats.find((seat) => seat.id === item.seatId)?.card.name || '?'}) : ''); }
 function renderFeed() {
   const box = $('#timeline'); box.replaceChildren(); let lastPhase = null;
@@ -92,7 +125,7 @@ function renderFeed() {
     const seat = app.state.seats.find((entry) => entry.id === item.seatId); if (!seat) continue;
     if (item.type === 'speech' && item.phase !== lastPhase) { box.append(element('div','phase-divider',phaseName(item.phase) + ' · ' + String(item.round).padStart(2,'0'))); lastPhase = item.phase; }
     const row = element('article','event-row' + (seat.controller === 'human' ? ' is-human' : ''));
-    row.append(element('div','event-avatar' + (getRoleForViewer(app.state,seat.id,app.humanId) === 'wolf' ? ' wolf' : ''),seat.controller === 'human' ? 'L' : String(app.state.seats.indexOf(seat)).padStart(2,'0')));
+    row.append(element('div','event-avatar' + (getRoleForViewer(app.state,seat.id,app.activeHumanId) === 'wolf' ? ' wolf' : ''),seat.controller === 'human' ? 'L' : String(app.state.seats.indexOf(seat)).padStart(2,'0')));
     const content = element('div','event-content'), heading = element('div','event-heading');
     heading.append(element('span','event-name',item.type === 'notice' ? tr('yourIdentity') : seat.card.name),element('span','event-meta',item.type === 'notice' ? 'PRIVATE' : phaseName(item.phase) + ' · ' + (seat.controller === 'human' ? 'HUMAN' : item.source === 'model' ? seat.provider.toUpperCase() + ' · ' + seat.model : 'AI · SIMULATED')));
     content.append(heading,element('div','event-bubble',item.text)); row.append(content); box.append(row);
@@ -105,93 +138,76 @@ async function choose(seat,skipWolves = false,action = 'attack') {
   if (!seat) return null;
   let options = alive().filter((item) => item.id !== seat.id); if (skipWolves) options = options.filter((item) => app.state.roles[item.id] !== 'wolf');
   if (!options.length) return null;
-  if (seat.provider !== 'offline' && app.provider) {
+  if (providerForSeat(seat)) {
     try {
-      const raw = await generate('decision',publicContext({participant:{id:seat.id,card:seat.card,role:app.state.roles[seat.id],wolfAllies:app.state.roles[seat.id] === 'wolf' ? alive().filter((item) => app.state.roles[item.id] === 'wolf').map((item) => item.id) : []},privateFacts:app.privateFacts[seat.id] || null,action,allowedTargets:options.map((item) => ({id:item.id,card:item.card}))}));
+      const raw = await generateForSeat(seat,'decision',publicContext({participant:{id:seat.id,card:seat.card,role:app.state.roles[seat.id],wolfAllies:app.state.roles[seat.id] === 'wolf' ? alive().filter((item) => app.state.roles[item.id] === 'wolf').map((item) => item.id) : []},privateFacts:app.privateFacts[seat.id] || null,action,allowedTargets:options.map((item) => ({id:item.id,card:item.card}))}));
       const choice = parseJson(raw).targetSeatId;
       if (options.some((item) => item.id === choice)) return choice;
     } catch { /* Invalid model actions are rejected and use deterministic fallback. */ }
   }
   return options[(app.state.round * 7 + app.state.seats.indexOf(seat) * 3) % options.length].id;
 }
-function night() { if (app.state.phase !== 'night') return; system(phaseName('night')); if (humanAlive() && ['wolf','seer','guardian'].includes(role())) renderNight(); else schedule(() => resolveNightAction()); }
+function night() { if (app.state.phase !== 'night') return; app.pendingNight = {}; system(phaseName('night')); const actor = humanActorsForNight()[0]; if (actor) { app.activeHumanId = actor.id; render(); return renderNight(); } schedule(() => resolveNightAction()); }
+function nightActionTargetIds(currentRole, actorId) { return alive().filter((seat) => seat.id !== actorId && (currentRole !== 'wolf' || app.state.roles[seat.id] !== 'wolf')).map((seat) => seat.id); }
 function renderNight() {
-  const dock = $('#actionDock'); dock.replaceChildren(); const currentRole = role(); dock.append(element('p','vote-instruction',tr(({wolf:'wolfPrompt',seer:'seerPrompt',guardian:'guardPrompt'})[currentRole])));
-  const row = element('div','role-action-row'), select = element('select'); select.setAttribute('aria-label',tr('submitAction'));
-  alive().filter((seat) => currentRole !== 'wolf' || app.state.roles[seat.id] !== 'wolf').forEach((seat) => { const option = element('option',null,seat.card.name); option.value = seat.id; select.append(option); });
-  const button = element('button',null,tr('submitAction')); button.onclick = () => resolveNightAction(currentRole,select.value); row.append(select,button); dock.append(row);
+  const dock = $('#actionDock'), actor = humanActorsForNight().find((seat) => seat.id === app.activeHumanId) || nextPendingHuman('night', app.pendingNight), currentRole = actor ? role(actor.id) : null; if (!actor || !currentRole) return resolveNightAction(); app.activeHumanId = actor.id; dock.replaceChildren(); dock.append(element('p','vote-instruction',tr('turnFor',{name:actor.card.name}) + ' · ' + tr(({wolf:'wolfPrompt',seer:'seerPrompt',guardian:'guardPrompt'})[currentRole])));
+  const row = element('div','role-action-row'), select = element('select'); select.setAttribute('aria-label',tr('submitAction')); nightActionTargetIds(currentRole, actor.id).forEach((id) => { const seat = app.state.seats.find((item) => item.id === id); const option = element('option',null,seat.card.name); option.value = id; select.append(option); });
+  const button = element('button',null,tr('submitAction')); button.onclick = () => { app.pendingNight[actor.id] = select.value; if (advanceHumanTurn('night', app.pendingNight)) { render(); renderNight(); } else resolveNightAction(); }; row.append(select,button); dock.append(row);
 }
-async function resolveNightAction(currentRole = null,target = null) {
+async function resolveNightAction() {
   if (app.state.phase !== 'night' || app.busy) return;
-  const wolf = alive().find((seat) => app.state.roles[seat.id] === 'wolf'), guardian = alive().find((seat) => app.state.roles[seat.id] === 'guardian');
-  app.busy = true; renderDock();
-  const token = app.token;
-  const wolfSeats = alive().filter((seat) => app.state.roles[seat.id] === 'wolf');
-  const attackChoices = await Promise.all(wolfSeats.map((seat) => seat.id === app.humanId && currentRole === 'wolf' ? target : choose(seat,true,'attack')));
-  const counts = new Map(); attackChoices.filter(Boolean).forEach((id) => counts.set(id,(counts.get(id) || 0) + 1));
-  const top = Math.max(0,...counts.values()), leaders = [...counts].filter(([,count]) => count === top).map(([id]) => id);
-  const attack = leaders.length === 1 ? leaders[0] : null;
-  const protection = currentRole === 'guardian' ? target : await choose(guardian,false,'guard');
-  const seer = alive().find((seat) => app.state.roles[seat.id] === 'seer');
-  const inspected = currentRole === 'seer' ? target : seer && seer.provider !== 'offline' ? await choose(seer,false,'inspect') : null;
+  app.busy = true; renderDock(); const token = app.token; const wolfSeats = alive().filter((seat) => app.state.roles[seat.id] === 'wolf');
+  const attackChoices = await Promise.all(wolfSeats.map((seat) => app.pendingNight[seat.id] || choose(seat,true,'attack'))); const counts = new Map(); attackChoices.filter(Boolean).forEach((id) => counts.set(id,(counts.get(id) || 0) + 1)); const top = Math.max(0,...counts.values()), leaders = [...counts].filter(([,count]) => count === top).map(([id]) => id); const attack = leaders.length === 1 ? leaders[0] : null;
+  const guardian = alive().find((seat) => app.state.roles[seat.id] === 'guardian'); const protection = guardian ? (app.pendingNight[guardian.id] || await choose(guardian,false,'guard')) : null; const seer = alive().find((seat) => app.state.roles[seat.id] === 'seer'); const inspected = seer ? (app.pendingNight[seer.id] || (providerForSeat(seer) ? await choose(seer,false,'inspect') : null)) : null;
   if (token !== app.token || app.state.phase !== 'night') return;
-  try {
-    app.state = resolveNight(app.state,{attackSeatId:attack,guardSeatId:protection});
-    if (currentRole === 'seer' && target) app.privateFacts[app.humanId] = {inspected:target,isWolf:app.state.roles[target] === 'wolf'};
-    if (currentRole !== 'seer' && inspected) app.privateFacts[seer.id] = {inspected,isWolf:app.state.roles[inspected] === 'wolf'};
-    if (currentRole === 'seer' && target) toast(tr(app.state.roles[target] === 'wolf' ? 'seerResultWolf' : 'seerResultTown',{name:app.state.seats.find((seat) => seat.id === target).card.name}));
-    render(); if (app.state.status === 'finished') return winner(); const token = app.token; const text = await moderator('morning'); if (token !== app.token) return; system(text);
-  } catch (error) { toast(error.message); } finally { app.busy = false; }
-  if (!humanAlive()) schedule(() => debate(null)); else render();
+  try { app.state = resolveNight(app.state,{attackSeatId:attack,guardSeatId:protection,guardianSeatId:guardian?.id || null}); if (seer && inspected) { app.privateFacts[seer.id] = {inspected,isWolf:app.state.roles[inspected] === 'wolf'}; if (seer.controller === 'human') toast(tr(app.state.roles[inspected] === 'wolf' ? 'seerResultWolf' : 'seerResultTown',{name:app.state.seats.find((seat) => seat.id === inspected).card.name})); } render(); if (app.state.status === 'finished') return winner(); system(await moderator('morning')); } catch (error) { toast(error.message); } finally { app.busy = false; app.pendingNight = {}; }
+  resetHumanTurn('speech'); if (!humanAlive()) schedule(() => debate()); else render();
 }
 function botLine(phase,index,seat) { const list = ({opening:['botOpening1','botOpening2','botOpening3','botOpening4'],cross:['botCross'],rebuttal1:['botRebuttal'],rebuttal2:['botRebuttal2'],closing:['botClosing']})[phase]; return tr(list[(app.state.round + index + app.state.seats.indexOf(seat)) % list.length]); }
 async function botSpeech(phase,index,seat,humanText) {
   const fallback = () => ({seatId:seat.id,text:botLine(phase,index,seat),source:'simulation'});
-  if (!app.provider || seat.provider === 'offline') return fallback();
-  try { const text = await generate('speech',publicContext({participant:{id:seat.id,card:seat.card,role:app.state.roles[seat.id],wolfAllies:app.state.roles[seat.id] === 'wolf' ? alive().filter((item) => app.state.roles[item.id] === 'wolf').map((item) => item.id) : [],privateFacts:app.privateFacts[seat.id] || null},currentHumanSpeech:humanText,characterLimit:caps[phase],prompt:tr(promptKey(phase))})); return {seatId:seat.id,text:text.slice(0,caps[phase]),source:'model'}; } catch { return fallback(); }
+  if (!providerForSeat(seat)) return fallback();
+  try { const text = await generateForSeat(seat,'speech',publicContext({participant:{id:seat.id,card:seat.card,role:app.state.roles[seat.id],wolfAllies:app.state.roles[seat.id] === 'wolf' ? alive().filter((item) => app.state.roles[item.id] === 'wolf').map((item) => item.id) : [],privateFacts:app.privateFacts[seat.id] || null},currentHumanSpeech:humanText,characterLimit:caps[phase],prompt:tr(promptKey(phase))})); return {seatId:seat.id,text:text.slice(0,caps[phase]),source:'model'}; } catch { return fallback(); }
 }
-async function debate(humanText) {
+async function debate() {
   if (app.busy || !DEBATE_PHASES.includes(app.state.phase)) return; app.busy = true; const token = app.token, phase = app.state.phase; renderDock();
   try {
-    const speeches = await Promise.all(alive().filter((seat) => seat.controller === 'ai').map((seat,index) => botSpeech(phase,index,seat,humanText)));
+    const humanSpeeches = {...app.pendingHumanTexts}; const firstHumanText = Object.values(humanSpeeches)[0] || '';
+    const speeches = await Promise.all(alive().filter((seat) => seat.controller === 'ai').map((seat,index) => botSpeech(phase,index,seat,firstHumanText)));
     if (token !== app.token || phase !== app.state.phase) return;
-    app.state = advanceDebate(app.state,{humanText:humanAlive() ? humanText : null,botSpeeches:speeches});
-    if (app.state.phase === 'voting') {
-      app.state = applyRatings(app.state,{});
-      system(tr('scoreNotice'));
-      system(await moderator('voteTally'));
-    }
+    app.state = advanceDebate(app.state,{humanSpeeches,botSpeeches:speeches}); resetHumanTurn('speech');
+    if (app.state.phase === 'voting') { app.state = applyRatings(app.state,{}); system(tr('scoreNotice')); system(await moderator('voteTally')); }
   } catch (error) { toast(error.message); } finally { app.busy = false; render(); }
-  if (!humanAlive()) schedule(() => DEBATE_PHASES.includes(app.state.phase) ? debate(null) : vote());
+  if (!humanAlive()) schedule(() => DEBATE_PHASES.includes(app.state.phase) ? debate() : vote());
 }
 function renderDock() {
   const dock = $('#actionDock'), phase = app.state.phase; dock.replaceChildren();
   if (phase === 'finished') return;
   if (app.busy) { dock.append(element('p','vote-instruction',tr('aiTurn'))); return; }
-  if (phase === 'night') { if (humanAlive() && ['wolf','seer','guardian'].includes(role())) renderNight(); return; }
+  if (phase === 'night') { if (humanActorsForNight().length) renderNight(); return; }
   if (!humanAlive()) { dock.append(element('p','vote-instruction',tr('spectator'))); return; }
   if (phase === 'voting' || phase === 'tie_break') return renderVote();
   if (!DEBATE_PHASES.includes(phase)) return;
-  const header = element('div','dock-head'); header.append(element('span','dock-phase',phaseName(phase)),element('span','dock-limit',tr(promptKey(phase)) + ' · ' + caps[phase])); dock.append(header);
+  const actor = nextPendingHuman('speech',app.pendingHumanTexts); if (!actor) return debate(); app.activeHumanId = actor.id;
+  const header = element('div','dock-head'); header.append(element('span','dock-phase',phaseName(phase)),element('span','dock-limit',tr('turnFor',{name:actor.card.name}) + ' · ' + caps[phase])); dock.append(header);
   const form = element('form','speech-form'), input = element('textarea','speech-input'), button = element('button','send-button','↗'); input.maxLength = caps[phase]; input.placeholder = tr('speechPrompt'); input.setAttribute('aria-label',tr('speechPrompt')); input.required = true; button.type = 'submit'; button.setAttribute('aria-label',tr('sendSpeech')); form.append(input,button);
-  form.onsubmit = (event) => { event.preventDefault(); const text = input.value.trim(); if (!text || text.length > caps[phase]) return toast(tr('invalidSpeech')); debate(text); }; dock.append(form);
+  form.onsubmit = (event) => { event.preventDefault(); const text = input.value.trim(); if (!text || text.length > caps[phase]) return toast(tr('invalidSpeech')); app.pendingHumanTexts[actor.id] = text; if (advanceHumanTurn('speech',app.pendingHumanTexts)) renderDock(); else debate(); }; dock.append(form);
 }
 function renderVote() {
-  const dock = $('#actionDock'), isTie = app.state.phase === 'tie_break'; dock.append(element('p','vote-instruction',tr(isTie ? 'tiePrompt' : 'votePrompt'))); const grid = element('div','vote-grid');
-  alive().filter((seat) => seat.id !== app.humanId && (!isTie || app.state.tiedSeatIds.includes(seat.id))).forEach((seat) => { const label = element('label','vote-choice'), radio = element('input'); radio.type = 'radio'; radio.name = 'target'; radio.value = seat.id; label.append(radio,element('span',null,seat.card.name)); grid.append(label); });
-  const button = element('button','submit-vote',tr('submitVote')); button.disabled = true; grid.onchange = () => { button.disabled = false; }; button.onclick = () => vote(grid.querySelector(':checked')?.value); dock.append(grid,button);
+  const dock = $('#actionDock'), isTie = app.state.phase === 'tie_break', actor = nextPendingHuman('vote',app.pendingVotes); if (!actor) return vote(); app.activeHumanId = actor.id; dock.append(element('p','vote-instruction',tr('turnFor',{name:actor.card.name}) + ' · ' + tr(isTie ? 'tiePrompt' : 'votePrompt'))); const grid = element('div','vote-grid');
+  alive().filter((seat) => seat.id !== actor.id && (!isTie || app.state.tiedSeatIds.includes(seat.id))).forEach((seat) => { const label = element('label','vote-choice'), radio = element('input'); radio.type = 'radio'; radio.name = 'target'; radio.value = seat.id; label.append(radio,element('span',null,seat.card.name)); grid.append(label); });
+  const button = element('button','submit-vote',tr('submitVote')); button.disabled = true; grid.onchange = () => { button.disabled = false; }; button.onclick = () => { const target = grid.querySelector(':checked')?.value; if (!target) return toast(tr('invalidVote')); app.pendingVotes[actor.id] = target; if (advanceHumanTurn('vote',app.pendingVotes)) renderDock(); else vote(); }; dock.append(grid,button);
 }
-async function vote(humanTarget = null) {
+async function vote() {
   if (!['voting','tie_break'].includes(app.state.phase) || app.busy) return;
   const tied = app.state.phase === 'tie_break', targets = tied ? [...app.state.tiedSeatIds] : alive().map((seat) => seat.id), phase = app.state.phase, token = app.token, voters = alive(); app.busy = true; renderDock();
-  const votes = {};
-  await Promise.all(voters.map(async (seat) => {
+  const votes = {...app.pendingVotes};
+  await Promise.all(voters.filter((seat) => !votes[seat.id]).map(async (seat) => {
     const eligible = targets.filter((id) => id !== seat.id);
-    if (seat.id === app.humanId && humanTarget) { votes[seat.id] = humanTarget; return; }
     let choice;
-    if (seat.controller === 'ai' && seat.provider !== 'offline' && app.provider) {
+    if (seat.controller === 'ai' && providerForSeat(seat)) {
       try {
-        const answer = parseJson(await generate('decision',publicContext({action:tied ? 'tie_break_vote' : 'vote',participant:{id:seat.id,card:seat.card,role:app.state.roles[seat.id],wolfAllies:app.state.roles[seat.id] === 'wolf' ? alive().filter((item) => app.state.roles[item.id] === 'wolf').map((item) => item.id) : [],privateFacts:app.privateFacts[seat.id] || null},allowedTargets:eligible.map((id) => ({id,card:app.state.seats.find((item) => item.id === id).card}))})));
+        const answer = parseJson(await generateForSeat(seat,'decision',publicContext({action:tied ? 'tie_break_vote' : 'vote',participant:{id:seat.id,card:seat.card,role:app.state.roles[seat.id],wolfAllies:app.state.roles[seat.id] === 'wolf' ? alive().filter((item) => app.state.roles[item.id] === 'wolf').map((item) => item.id) : [],privateFacts:app.privateFacts[seat.id] || null},allowedTargets:eligible.map((id) => ({id,card:app.state.seats.find((item) => item.id === id).card}))})));
         if (eligible.includes(answer.targetSeatId)) choice = answer.targetSeatId;
       } catch { /* Invalid model votes fall back to a legal deterministic choice. */ }
     }
@@ -200,16 +216,16 @@ async function vote(humanTarget = null) {
   }));
   if (token !== app.token || app.state.phase !== phase) { app.busy = false; return; }
   try { app.state = tied ? resolveTieBreak(app.state,votes) : resolveVote(app.state,votes); } catch (error) { app.busy = false; render(); return toast(error.message); }
-  app.busy = false;
+  app.pendingVotes = {}; app.busy = false;
   render(); if (app.state.status === 'finished') return winner();
-  if (app.state.phase === 'tie_break') { system(tr('tiePrompt')); if (!humanAlive()) schedule(() => vote()); return; }
+  if (app.state.phase === 'tie_break') { system(tr('tiePrompt')); resetHumanTurn('vote'); if (!humanAlive()) schedule(() => vote()); else render(); return; }
   const event = app.state.events.findLast((item) => item.type === 'player_eliminated'); system(tr('voteResult',{name:app.state.seats.find((seat) => seat.id === event.seatId).card.name})); schedule(night,300);
 }
 function persona(id) {
   const seat = app.state.seats.find((item) => item.id === id); if (!seat) return;
   $('#dialogAvatar').textContent = seat.controller === 'human' ? 'L' : 'AI'; $('#personaDialogTitle').textContent = seat.card.name; $('#personaMeta').textContent = seat.card.age + ' · ' + seat.card.zodiac + ' · ' + seat.card.mbti;
   $('#personaOccupation').textContent = seat.card.occupation; $('#personaBackground').textContent = seat.card.background; $('#personaMotive').textContent = seat.card.motive; $('#personaVoice').textContent = seat.card.voice;
-  $('#personaController').textContent = (seat.controller === 'human' ? 'HUMAN' : seat.provider === 'offline' ? 'AI · SIMULATED' : seat.provider.toUpperCase() + ' · ' + seat.model) + ' · SCORE ' + (app.state.scores[seat.id] || 0); $('#personaDialog').showModal();
+  $('#personaController').textContent = (seat.controller === 'human' ? 'HUMAN' : seat.provider === 'offline' ? 'AI · SIMULATED' : seat.provider.toUpperCase() + ' · ' + seat.model) + ' · SCORE ' + (app.state.scores[seat.id] || 0) + ' · ' + tr('proofScore') + ' ' + (app.state.proofScores?.[seat.id] || 0); $('#personaDialog').showModal();
 }
 function winner() {
   if ($('.winner-overlay')) return; app.busy = false; render(); const overlay = element('section','winner-overlay'); overlay.setAttribute('role','dialog'); overlay.setAttribute('aria-modal','true'); overlay.setAttribute('aria-label',tr('winTitle')); const card = element('div','winner-card');
@@ -223,13 +239,24 @@ function winner() {
 async function discover() {
   try { const response = await fetch('/api/providers'); if (!response.ok) return; const payload = await response.json(); const list = Array.isArray(payload) ? payload : payload.providers; if (!Array.isArray(list) || !list.length) return; app.providers = list;
     const select = $('#providerSelect'); select.replaceChildren(); const offline = element('option',null,tr('offlineModeShort')); offline.value = 'offline'; select.append(offline);
-    list.forEach((provider) => { for (const model of provider.models || []) { const option = element('option',null,provider.name + ' · ' + model); option.value = provider.id; option.dataset.model = model; select.append(option); } }); $('#providerStatus').textContent = tr('providerReady',{name:list.map((provider) => provider.name).join(', ')});
+    list.forEach((provider) => { for (const model of provider.models || []) { const option = element('option',null,provider.name + ' · ' + model); option.value = provider.id; option.dataset.model = model; select.append(option); } }); $('#providerStatus').textContent = tr('providerReady',{name:list.map((provider) => provider.name).join(', ')}); fillAiSeats();
   } catch { /* The offline demo can run without any configured provider. */ }
 }
-function fillAiSeats() { const select = $('#aiRoleTarget'); select.replaceChildren(); const random = element('option',null,tr('randomRole')); random.value = 'random'; select.append(random); for (let i = 1; i <= app.seats; i += 1) { const option = element('option',null,tr('bot') + ' ' + String(i).padStart(2,'0')); option.value = 'bot-' + i; select.append(option); } }
+function providerChoices(selected = 'offline', model = 'simulated') {
+  const options = [{id:'offline',name:tr('offlineModeShort'),models:['simulated']}];
+  for (const provider of app.providers) options.push({id:provider.id,name:provider.name,models:provider.models || []});
+  return options.map((provider) => provider.models.map((candidate) => '<option value="' + escapeHtml(provider.id) + '" data-model="' + escapeHtml(candidate) + '" ' + (provider.id === selected && candidate === model ? 'selected' : '') + '>' + escapeHtml(provider.name + ' · ' + candidate) + '</option>').join('')).join('');
+}
+function renderLobbySeats() {
+  const humans = $('#humanCardForms'); if (humans) { const primary = $('#personaForm'); if (primary && primary.parentElement !== humans) humans.append(primary); if (primary) { primary.dataset.seatId = 'human-1'; const heading = primary.querySelector('.card-editor-heading strong'); if (heading) heading.textContent = tr('humanSeat',{index:1}); } humans.querySelectorAll('.seat-card-editor').forEach((node) => node.remove()); for (let index = 2; index <= app.humanSeats; index += 1) { const form = document.createElement('form'); form.className = 'card-editor seat-card-editor'; form.dataset.seatId = 'human-' + index; form.id = 'personaForm-' + index; form.innerHTML = '<div class="card-editor-heading"><strong>' + tr('humanSeat',{index}) + '</strong><span>PLAYER SUBMITTED</span></div>' + cardFields(index) + '<p class="card-hint">' + tr('personaHint') + '</p>'; humans.append(form); } }
+  const ai = $('#aiSeatConfigs'); if (ai) { ai.replaceChildren(); for (let index = 1; index <= app.seats - app.humanSeats; index += 1) { const row = element('div','ai-seat-config'); row.dataset.seatId = 'bot-' + index; const label = element('label','ai-seat-label',tr('aiSeat',{index})); const select = document.createElement('select'); select.className = 'card-input ai-provider-select'; select.name = 'provider'; select.innerHTML = providerChoices(); row.append(label,select); ai.append(row); } }
+  const target = $('#aiRoleTarget'); if (target) { target.replaceChildren(); const random = element('option',null,tr('randomRole')); random.value = 'random'; target.append(random); for (let index = 1; index <= app.seats - app.humanSeats; index += 1) { const option = element('option',null,tr('bot') + ' ' + String(index).padStart(2,'0')); option.value = 'bot-' + index; target.append(option); } }
+}
+function fillAiSeats() { renderLobbySeats(); }
 function init() {
   $('#languageToggle').onclick = () => lang(app.locale === 'zh' ? 'en' : 'zh'); $('#createRoomButton').onclick = () => { $('#roomSettings').hidden = false; $('#personaForm').scrollIntoView({behavior:'smooth',block:'nearest'}); }; $('#cancelRoomButton').onclick = () => { $('#roomSettings').hidden = true; }; $('#startGameButton').onclick = start;
-  document.querySelectorAll('[data-step]').forEach((button) => { button.onclick = () => { app.seats = Math.max(4,Math.min(11,app.seats + Number(button.dataset.step))); $('#opponentCountValue').textContent = app.seats; for (const selectId of ['humanRole','aiRole']) { const select = $('#' + selectId), option = select.querySelector('option[value="guardian"]'); option.hidden = app.seats + 1 <= 6; if (option.hidden && select.value === 'guardian') select.value = 'random'; } fillAiSeats(); }; });
+  document.querySelectorAll('[data-step]').forEach((button) => { button.onclick = () => { app.seats = Math.max(5,Math.min(12,app.seats + Number(button.dataset.step))); $('#opponentCountValue').textContent = app.seats; app.humanSeats = Math.min(app.humanSeats,app.seats - 4); for (const selectId of ['humanRole','aiRole']) { const select = $('#' + selectId), option = select.querySelector('option[value="guardian"]'); option.hidden = app.seats <= 6; if (option.hidden && select.value === 'guardian') select.value = 'random'; } fillAiSeats(); }; });
+  document.querySelectorAll('[data-human-step]').forEach((button) => { button.onclick = () => { app.humanSeats = Math.max(1,Math.min(app.seats - 4,app.humanSeats + Number(button.dataset.humanStep))); $('#humanSeatCountValue').textContent = app.humanSeats; fillAiSeats(); }; });
   $('#providerSelect').onchange = () => { app.provider = selectedProvider(); $('#providerStatus').textContent = app.provider ? tr('providerReady',{name:app.provider.name + ' · ' + app.provider.model}) : tr('offlineMode'); };
   $('#closePersona').onclick = () => $('#personaDialog').close(); $('#personaDialog').onclick = (event) => { if (event.target === $('#personaDialog')) $('#personaDialog').close(); };
   $('.sound-toggle').remove(); fillAiSeats(); lang('zh'); discover();
