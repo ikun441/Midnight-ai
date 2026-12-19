@@ -10,6 +10,7 @@ import {
   resolveNight,
   resolveTieBreak,
   resolveVote,
+  submitFarewell,
   scorePublicProof,
   validatePersonaCard
 } from '../src/game-engine.js';
@@ -77,6 +78,10 @@ function votesToEliminate(state, targetId) {
 test('persona cards are required and creation assigns a requested available role', () => {
   assert.equal(validatePersonaCard(card(0)).valid, true);
   assert.equal(validatePersonaCard({ ...card(0), age: 121 }).valid, false);
+  assert.equal(validatePersonaCard([]).valid, false);
+  assert.equal(validatePersonaCard({ ...card(0), name: { value: 'bad' } }).valid, false);
+  assert.equal(validatePersonaCard({ ...card(0), age: '   ' }).valid, false);
+  assert.equal(validatePersonaCard({ ...card(0), values: ['evidence', { value: 'bad' }] }).valid, false);
   assert.throws(() => game(4), /5 to 12/);
 
   const first = game(7, 'guardian', 'same-seed');
@@ -98,6 +103,8 @@ test('persona cards are required and creation assigns a requested available role
     card: card(index)
   }));
   assert.throws(() => createGame({ seats, humanSeatIds: ['seat0'], seed: 'controller-guard' }), /controlled by a human/);
+  assert.throws(() => createGame({ seats: [null, ...seats.slice(1)], humanSeatIds: ['seat1'], seed: 'bad-seat' }), /seat|controller/i);
+  assert.throws(() => createGame({ seats, humanSeatIds: ['seat1', 'seat1'], seed: 'duplicate-human' }), /unique/i);
 });
 
 test('hidden roles are visible only to the player and fellow wolves', () => {
@@ -119,16 +126,16 @@ test('night actions allow a guardian rescue and an empty attack', () => {
   assert.notEqual(guarded.roles[targetId], 'wolf');
   const rescued = resolveNight(guarded, { attackSeatId: targetId, guardSeatId: targetId });
   assert.equal(rescued.seats.find((seat) => seat.id === targetId).alive, true);
-  assert.equal(rescued.phase, 'opening');
+  assert.equal(rescued.phase, 'chat');
   assert.equal(rescued.feed.at(-1).event, 'night_safe');
   assert.ok(wolfId);
 
   const emptyAttack = resolveNight(game(5), {});
   assert.equal(getAliveSeats(emptyAttack).length, 5);
-  assert.equal(emptyAttack.phase, 'opening');
+  assert.equal(emptyAttack.phase, 'chat');
 });
 
-test('five debate rounds require an eligible human and eligible AI speeches', () => {
+test('two group chat windows require an eligible human and eligible AI speeches', () => {
   const state = resolveNight(game(5), {});
   assert.throws(() => advanceDebate(state, { humanText: '  ', botSpeeches: [] }), /empty or too long/);
   assert.throws(
@@ -138,8 +145,23 @@ test('five debate rounds require an eligible human and eligible AI speeches', ()
 
   const afterDebate = advanceAllDebate(state);
   assert.equal(afterDebate.phase, 'voting');
-  assert.equal(afterDebate.feed.filter((event) => event.type === 'speech').length, 5 * 5);
+  assert.equal(afterDebate.feed.filter((event) => event.type === 'speech').length, 2 * 5);
   assert.throws(() => advanceDebate(afterDebate, { humanText: 'Too late.' }), /not accepting/);
+});
+
+test('debate rejects malformed, duplicate, unknown, and dead submissions without mutating state', () => {
+  const initial = game(5);
+  const deadSeatId = nonWolfTarget(initial);
+  const state = resolveNight(initial, { attackSeatId: deadSeatId });
+  const aiSpeeches = getAliveSeats(state).filter((seat) => seat.controller === 'ai').map((seat) => ({ seatId: seat.id, text: `Evidence from ${seat.id}.` }));
+  assert.throws(() => advanceDebate(state, { humanText: 42, botSpeeches: aiSpeeches }), /string/);
+  assert.throws(() => advanceDebate(state, { humanText: 'Valid human.', botSpeeches: null }), /array/);
+  assert.throws(() => advanceDebate(state, { humanText: 'Valid human.', humanSpeeches: [{ seatId: 'p0', text: 'A' }, { seatId: 'p0', text: 'B' }], botSpeeches: aiSpeeches }), /invalid/);
+  assert.throws(() => advanceDebate(state, { humanText: 'Valid human.', humanSpeeches: { ghost: 'Unknown speaker.' }, botSpeeches: aiSpeeches }), /not eligible/);
+  assert.throws(() => advanceDebate(state, { humanText: 'Valid human.', botSpeeches: [{ seatId: deadSeatId, text: 'Dead player.' }, ...aiSpeeches] }), /not eligible/);
+  assert.throws(() => advanceDebate(state, { humanText: 'Valid human.', botSpeeches: aiSpeeches.slice(1) }), /Every active AI/);
+  assert.equal(state.phase, 'chat');
+  assert.equal(state.feed.length, 1);
 });
 
 test('multiple human seats must each submit a speech while legacy humanText stays compatible', () => {
@@ -162,7 +184,7 @@ test('multiple human seats must each submit a speech while legacy humanText stay
     humanSpeeches: { p0: 'Human one evidence.', p1: 'Human two evidence.' },
     botSpeeches
   });
-  assert.equal(advanced.phase, 'cross');
+  assert.equal(advanced.phase, 'chat_followup');
   assert.equal(advanced.feed.filter((event) => event.type === 'speech').length, 5);
 });
 
@@ -186,6 +208,26 @@ test('a guardian cannot protect the same target on consecutive nights', () => {
   const nextTarget = nonWolfTarget(secondNightState, [guardianSeatId, targetId]);
   const thirdNight = resolveNight(secondNightState, { attackSeatId: nextTarget, guardSeatId: nextTarget, guardianSeatId });
   assert.equal(thirdNight.seats.find((seat) => seat.id === nextTarget).alive, true);
+});
+
+test('eliminated players cannot use night actions, chat, or vote', () => {
+  const initial = game(7, 'wolf', 'dead-role', { p1: 'guardian' });
+  const guardianSeatId = Object.keys(initial.roles).find((id) => initial.roles[id] === 'guardian');
+  const firstNight = resolveNight(initial, { attackSeatId: guardianSeatId });
+  const dead = firstNight.seats.find((seat) => seat.id === guardianSeatId);
+  assert.equal(dead.alive, false);
+  const nextNight = structuredClone(firstNight);
+  nextNight.phase = 'night';
+  assert.throws(() => resolveNight(nextNight, { guardianSeatId, guardSeatId: 'p0' }), /guardian is not eligible/);
+
+  const chatState = { ...firstNight, phase: 'chat' };
+  const bots = getAliveSeats(chatState).filter((seat) => seat.controller === 'ai').map((seat) => ({ seatId: seat.id, text: 'Living player evidence.' }));
+  assert.throws(() => advanceDebate(chatState, { humanText: 'Living human evidence.', botSpeeches: [...bots, { seatId: guardianSeatId, text: 'Dead player speech.' }] }), /not eligible/);
+
+  const votingState = advanceAllDebate(chatState);
+  const votes = votesToEliminate(votingState, nonWolfTarget(votingState));
+  votes[guardianSeatId] = 'p0';
+  assert.throws(() => resolveVote(votingState, votes), /dead player/);
 });
 
 test('votes reject omissions and self-votes, and a tie-break can eliminate only a tied candidate', () => {
@@ -215,8 +257,10 @@ test('votes reject omissions and self-votes, and a tie-break can eliminate only 
     p0: 'p1', p1: 'p0', p2: 'p0', p3: 'p1', p4: 'p0'
   });
   assert.equal(resolved.status, 'in_progress');
-  assert.equal(resolved.phase, 'night');
-  assert.equal(getAliveSeats(resolved).length, 4);
+  assert.equal(resolved.phase, 'farewell');
+  const afterFarewell = submitFarewell(resolved, { seatId: resolved.pendingFarewell.seatId, text: 'Farewell.', source: 'simulation' });
+  assert.equal(afterFarewell.phase, 'night');
+  assert.equal(getAliveSeats(afterFarewell).length, 4);
   assert.ok(tied.tiedSeatIds.includes(resolved.events.find((event) => event.type === 'tie_break_resolved').targetSeatId));
 });
 
@@ -227,6 +271,8 @@ test('night resolution ends a three-player game with exactly two shared winners'
 
   state = advanceAllDebate(state);
   state = resolveVote(state, votesToEliminate(state, nonWolfTarget(state)));
+  assert.equal(state.phase, 'farewell');
+  state = submitFarewell(state, { seatId: state.pendingFarewell.seatId, text: 'I leave one final public clue.', source: 'simulation' });
   assert.equal(getAliveSeats(state).length, 3);
   assert.equal(state.phase, 'night');
 
@@ -242,12 +288,15 @@ test('vote resolution ends a game at two players and blocks further voting', () 
   let state = game(5, 'wolf');
   state = resolveNight(state, { attackSeatId: nonWolfTarget(state) });
   state = resolveVote(advanceAllDebate(state), votesToEliminate(state, nonWolfTarget(state)));
+  state = submitFarewell(state, { seatId: state.pendingFarewell.seatId, text: 'Farewell.', source: 'simulation' });
   assert.equal(getAliveSeats(state).length, 3);
 
   state = resolveNight(state, {});
   state = advanceAllDebate(state);
   const targetId = nonWolfTarget(state);
   state = resolveVote(state, votesToEliminate(state, targetId));
+  assert.equal(state.phase, 'farewell');
+  state = submitFarewell(state, { seatId: state.pendingFarewell.seatId, text: 'I leave one final public clue.', source: 'simulation' });
   assert.equal(state.status, 'finished');
   assert.equal(getAliveSeats(state).length, 2);
   assert.deepEqual(new Set(state.winners), new Set(getAliveSeats(state).map((seat) => seat.id)));
@@ -275,10 +324,28 @@ test('ratings are bound to unique, living peer raters during voting and leave so
     [targetId]: { clarity: [{ raterId: raterA, score: 0 }, { raterId: raterB, score: 5 }] }
   });
   assert.equal(rated.roundRatings[targetId].clarity, 2.5);
-  assert.equal(rated.roundRatings[targetId].total, 64);
+  assert.equal(rated.roundRatings[targetId].total, 61);
   assert.equal(state.roundRatings[targetId], undefined);
   assert.equal(state.scores[targetId], 0, 'rating must leave the input state unchanged');
   assert.throws(() => applyRatings(rated, {}), /already been resolved/);
+  assert.throws(() => applyRatings(state, null), /object/);
+  assert.throws(() => applyRatings(state, { ghost: {} }), /target/);
+  assert.throws(() => applyRatings(state, { [targetId]: { unknown: [] } }), /dimension/);
+  assert.throws(() => applyRatings(state, { [targetId]: { clarity: [{ raterId: raterA, score: '3' }] } }), /invalid/);
+});
+
+test('farewell accepts one typed submission and leaves failed attempts retryable', () => {
+  const voting = advanceAllDebate(resolveNight(game(5), {}));
+  const eliminated = resolveVote(voting, votesToEliminate(voting, 'p1'));
+  assert.equal(eliminated.phase, 'farewell');
+  assert.throws(() => submitFarewell(eliminated, { seatId: eliminated.pendingFarewell.seatId, text: 7, source: 'simulation' }), /invalid/);
+  assert.throws(() => submitFarewell(eliminated, { seatId: 'p0', text: 'Wrong player.', source: 'simulation' }), /Only the eliminated/);
+  assert.throws(() => submitFarewell(eliminated, { seatId: eliminated.pendingFarewell.seatId, text: 'Unknown source.', source: 'provider' }), /invalid/);
+  assert.equal(eliminated.pendingFarewell.seatId, 'p1');
+  const finishedRound = submitFarewell(eliminated, { seatId: 'p1', text: 'One final clue.', source: 'simulation' });
+  assert.equal(finishedRound.pendingFarewell, null);
+  assert.equal(finishedRound.feed.filter((item) => item.type === 'farewell').length, 1);
+  assert.throws(() => submitFarewell(finishedRound, { seatId: 'p1', text: 'Duplicate farewell.', source: 'simulation' }), /not open|closed/);
 });
 
 test('proof scoring rewards public evidence, questions, revisions, interaction, and coverage', () => {
@@ -293,7 +360,7 @@ test('proof scoring rewards public evidence, questions, revisions, interaction, 
   assert.ok(firstRoundProof.questions > 0);
   assert.ok(firstRoundProof.revisions > 0);
   assert.ok(firstRoundProof.interaction > 0);
-  assert.equal(firstRoundProof.consistency, 4);
+  assert.equal(firstRoundProof.consistency, 10);
 
   for (const phase of DEBATE_PHASES.slice(1)) {
     const botSpeeches = getAliveSeats(state).filter((seat) => seat.controller === 'ai').map((seat) => ({ seatId: seat.id, text: `Evidence for ${phase} from ${seat.id}.` }));
@@ -319,6 +386,8 @@ test('an eight-seat game advances through successive rounds until only the final
     const voteTarget = nonWolfTarget(state, [attackTarget]);
     assert.ok(voteTarget, 'a distinct vote target should remain before the final pair');
     state = resolveVote(state, votesToEliminate(state, voteTarget));
+    assert.equal(state.phase, 'farewell');
+    state = submitFarewell(state, { seatId: state.pendingFarewell.seatId, text: 'I leave one final public clue.', source: 'simulation' });
     completedRounds += 1;
     assert.ok(getAliveSeats(state).length >= 2, 'a round must never leave fewer than two survivors');
   }

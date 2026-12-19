@@ -1,0 +1,17 @@
+.tutorial-dialog{width:min(760px,calc(100% - 28px));max-height:min(88vh,760px)}
+.tutorial-dialog .dialog-inner{padding:28px 30px 24px;overflow:auto}
+.guide-kicker{font-family:var(--mono);font-size:8px;letter-spacing:.18em;color:#bda875;text-transform:uppercase}
+.guide-title{margin:12px 0 8px;color:#f0e4c8;font-family:var(--serif);font-size:clamp(24px,4vw,34px);font-weight:400}
+.guide-intro{margin:0;color:#a7a8a7;font-family:var(--serif);font-size:12px;line-height:1.85}
+.guide-tabs{display:flex;gap:8px;margin:22px 0 17px;border-bottom:1px solid #2b313a}
+.guide-tab{border:0;border-bottom:1px solid transparent;background:transparent;padding:9px 10px;color:#737b85;font-family:var(--mono);font-size:8px;letter-spacing:.08em;cursor:pointer}
+.guide-tab.is-active{border-color:#d4b978;color:#e6d3a6}
+.guide-tab:focus-visible{outline:1px solid #d4b978;outline-offset:2px}
+.guide-panel{display:none;animation:guide-panel-in .24s ease both}.guide-panel.is-active{display:block}
+.guide-panel[hidden]{display:none!important}
+.tutorial-dialog [hidden]{display:none!important}
+.guide-step{display:grid;grid-template-columns:112px 1fr;gap:14px;padding:12px 0;border-bottom:1px solid #242a33}.guide-step h3{margin:0;color:#d4b978;font-family:var(--mono);font-size:9px;letter-spacing:.08em}.guide-step p,.guide-panel>p{margin:0;color:#b5b6b2;font-family:var(--serif);font-size:11px;line-height:1.75}
+.guide-panel h3{margin:0 0 12px;color:#d4b978;font-family:var(--serif);font-size:17px;font-weight:400}.guide-role{display:grid;grid-template-columns:120px 1fr;gap:14px;padding:10px 0;border-bottom:1px solid #242a33}.guide-role strong{color:#e5d3aa;font-family:var(--mono);font-size:9px}.guide-role span{color:#b5b6b2;font-family:var(--serif);font-size:11px;line-height:1.65}.guide-note{margin:18px 0 20px!important;padding:12px;background:#161b22;border-left:1px solid #a18b5d;color:#c6c2b4!important}
+.guide-bullet{position:relative;padding:10px 0 10px 18px;border-bottom:1px solid #242a33}.guide-bullet:before{content:'✳';position:absolute;left:0;color:#bda875}.guide-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:23px;padding-top:17px;border-top:1px solid #2b313a}.guide-manual{color:#bda875;font-family:var(--mono);font-size:8px;letter-spacing:.06em;text-decoration:none}.guide-manual:hover{text-decoration:underline}.guide-close{font-size:9px;padding:10px 16px}
+@keyframes guide-panel-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+@media(max-width:600px){.tutorial-dialog .dialog-inner{padding:23px 18px 19px}.guide-step,.guide-role{grid-template-columns:1fr;gap:5px}.guide-footer{align-items:stretch;flex-direction:column}.guide-close{width:100%}}

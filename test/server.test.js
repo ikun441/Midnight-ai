@@ -1,8 +1,45 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'node:test';
 import { createServer } from '../server.js';
 
 const servers = new Set();
+const runFile = promisify(execFile);
+const testProviderEnv = { ANTHROPIC_API_KEY: 'private-test-key', MIDNIGHT_ANTHROPIC_MODEL: 'test-model' };
+const testGeneration = { providerId: 'anthropic', model: 'test-model', kind: 'speech', locale: 'en' };
+
+async function generate(origin, input = testGeneration) {
+  return fetch(`${origin}/api/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input)
+  });
+}
+
+async function sendChunks(origin, chunks) {
+  return new Promise((resolve, reject) => {
+    const request = http.request(`${origin}/api/generate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }
+    }, (response) => {
+      const body = [];
+      response.on('data', (chunk) => body.push(chunk));
+      response.once('end', () => {
+        try {
+          resolve({ status: response.statusCode, body: JSON.parse(Buffer.concat(body).toString()) });
+        } catch (error) {
+          reject(error);
+        }
+      });
+      response.once('error', reject);
+    });
+    request.once('error', reject);
+    for (const chunk of chunks) request.write(chunk);
+    request.end();
+  });
+}
 
 async function withServer(options, callback) {
   const server = createServer(options);
@@ -13,7 +50,7 @@ async function withServer(options, callback) {
   });
   const address = server.address();
   try {
-    return await callback(`http://127.0.0.1:${address.port}`);
+    return await callback(`http://127.0.0.1:${address.port}`, server);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     servers.delete(server);
@@ -231,5 +268,179 @@ test('static routes use an explicit frontend allowlist and reject cross-origin A
     assert.equal((await fetch(`${origin}/src/server-providers.js`)).status, 404);
     const rejected = await fetch(`${origin}/api/providers`, { headers: { Origin: 'https://example.com' } });
     assert.equal(rejected.status, 403);
+    for (const route of ['/guide.css', '/src/guide.js', '/outputs/游戏指南.md']) {
+      assert.equal((await fetch(`${origin}${route}`)).status, 200);
+    }
+  });
+});
+
+test('upstream failures are sanitized and the same server recovers on the next generation', async () => {
+  const failures = [
+    () => { throw null; },
+    () => { throw undefined; },
+    () => { throw 'private-test-key'; },
+    () => { throw new Error('private-test-key and provider internals'); },
+    () => new Response('<html>private-test-key</html>', { status: 503 }),
+    () => new Response(null, { status: 204 }),
+    () => new Response('{'),
+    () => Response.json(null),
+    () => Response.json([]),
+    () => Response.json({}),
+    () => undefined
+  ];
+  let pendingFailure;
+  const fetchImpl = async () => pendingFailure
+    ? pendingFailure()
+    : Response.json({ content: [{ type: 'text', text: 'Recovered' }] });
+  await withServer({ env: testProviderEnv, fetchImpl }, async (origin) => {
+    for (const failure of failures) {
+      pendingFailure = failure;
+      const failed = await generate(origin);
+      assert.equal(failed.status, 502);
+      assert.deepEqual(await failed.json(), { error: 'provider_error' });
+      pendingFailure = null;
+      const recovered = await generate(origin);
+      assert.equal(recovered.status, 200);
+      assert.equal((await recovered.json()).text, 'Recovered');
+    }
+  });
+});
+
+test('HTTP provider errors discard the response body without parsing provider diagnostics', async () => {
+  let parsed = false;
+  let canceled = false;
+  await withServer({
+    env: testProviderEnv,
+    fetchImpl: async () => ({
+      ok: false,
+      json: async () => { parsed = true; throw new Error('private-test-key'); },
+      body: { cancel: async () => { canceled = true; } }
+    })
+  }, async (origin) => {
+    const response = await generate(origin);
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: 'provider_error' });
+  });
+  assert.equal(parsed, false);
+  assert.equal(canceled, true);
+});
+
+test('timeouts during fetch and JSON body reading retain a stable timeout error', async () => {
+  for (const name of ['TimeoutError', 'AbortError']) {
+    for (const readBody of [false, true]) {
+      const fail = () => { throw new DOMException('private-test-key', name); };
+      await withServer({
+        env: testProviderEnv,
+        fetchImpl: async () => readBody ? { ok: true, json: fail } : fail()
+      }, async (origin) => {
+        const response = await generate(origin);
+        assert.equal(response.status, 504);
+        assert.deepEqual(await response.json(), { error: 'provider_timeout' });
+        assert.equal((await fetch(`${origin}/api/providers`)).status, 200);
+      });
+    }
+  }
+});
+
+test('empty, non-object, excessive context, and streamed oversized bodies fail before provider calls', async () => {
+  let upstreamCalls = 0;
+  await withServer({
+    env: testProviderEnv,
+    fetchImpl: async () => { upstreamCalls += 1; return Response.json({}); }
+  }, async (origin) => {
+    const empty = await sendChunks(origin, []);
+    assert.deepEqual(empty, { status: 400, body: { error: 'invalid_json' } });
+    for (const input of [null, [], 'text', 42]) {
+      const response = await generate(origin, input);
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { error: 'invalid_request' });
+    }
+    const oversized = await sendChunks(origin, [' '.repeat(40 * 1024), ' '.repeat(25 * 1024)]);
+    assert.deepEqual(oversized, { status: 413, body: { error: 'request_too_large' } });
+    const context = await generate(origin, { ...testGeneration, context: 'x'.repeat(48 * 1024 + 1) });
+    assert.equal(context.status, 413);
+    assert.deepEqual(await context.json(), { error: 'context_too_large' });
+    assert.equal((await fetch(`${origin}/api/providers`)).status, 200);
+  });
+  assert.equal(upstreamCalls, 0);
+});
+
+test('disconnecting a client aborts its upstream generation without affecting later requests', { timeout: 5000 }, async () => {
+  let upstreamStarted;
+  let upstreamAborted;
+  const started = new Promise((resolve) => { upstreamStarted = resolve; });
+  const aborted = new Promise((resolve) => { upstreamAborted = resolve; });
+  let calls = 0;
+  await withServer({
+    env: testProviderEnv,
+    fetchImpl: async (_url, options) => {
+      calls += 1;
+      if (calls > 1) return Response.json({ content: [{ type: 'text', text: 'Recovered' }] });
+      upstreamStarted();
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => {
+          upstreamAborted();
+          reject(new DOMException('Client disconnected', 'AbortError'));
+        }, { once: true });
+      });
+    }
+  }, async (origin) => {
+    const request = http.request(`${origin}/api/generate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }
+    });
+    request.on('error', () => {});
+    request.end(JSON.stringify(testGeneration));
+    await started;
+    request.destroy();
+    await aborted;
+    const recovered = await generate(origin);
+    assert.equal(recovered.status, 200);
+    assert.equal((await recovered.json()).text, 'Recovered');
+  });
+});
+
+test('disconnecting during request upload does not call the provider or break the server', { timeout: 5000 }, async () => {
+  let calls = 0;
+  await withServer({
+    env: testProviderEnv,
+    fetchImpl: async () => {
+      calls += 1;
+      return Response.json({ content: [{ type: 'text', text: 'Recovered' }] });
+    }
+  }, async (origin, server) => {
+    const started = new Promise((resolve) => server.once('request', resolve));
+    const request = http.request(`${origin}/api/generate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }
+    });
+    request.on('error', () => {});
+    request.write('{');
+    await started;
+    request.destroy();
+    assert.equal(calls, 0);
+    const recovered = await generate(origin);
+    assert.equal(recovered.status, 200);
+    assert.equal((await recovered.json()).text, 'Recovered');
+    assert.equal(calls, 1);
+  });
+});
+
+test('startup failures report invalid ports and occupied ports without a stack trace', async () => {
+  const entry = fileURLToPath(new URL('../server.js', import.meta.url));
+  for (const port of ['invalid-private-value', '-1', '65536', '1.5']) {
+    await assert.rejects(runFile(process.execPath, [entry], { env: { ...process.env, PORT: port } }), (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /startup failed: PORT must be an integer/);
+      assert.doesNotMatch(error.stderr, /invalid-private-value|at file:/);
+      return true;
+    });
+  }
+  await withServer({}, async (origin) => {
+    const port = new URL(origin).port;
+    await assert.rejects(runFile(process.execPath, [entry], { env: { ...process.env, PORT: port } }), (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /startup failed: port_in_use/);
+      assert.doesNotMatch(error.stderr, /at file:|Unhandled/);
+      return true;
+    });
   });
 });

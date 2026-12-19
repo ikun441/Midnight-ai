@@ -8,8 +8,12 @@ const TASKS = {
     en: 'Draft a fictional persona card for a social deduction game. Return valid JSON only, without Markdown. Include name, age, zodiac, mbti, occupation, motive, voice, background, and values; values must be an array of strings. The participant must review and submit their own card.'
   },
   speech: {
-    zh: '为当前参与者写一段适合当前辩论阶段的简短发言。忠于人物设定和已提供的游戏信息，不捏造事件；不要声称能够验证现实中的人类身份。仅输出发言正文。',
-    en: 'Write a concise speech for the participant and current debate phase. Stay consistent with the supplied persona and game facts; do not invent events or claim to verify real-world human identity. Return only the speech.'
+    zh: '为当前参与者写一条适合公共群聊的简短消息。必须回应 conversation 中最近的一位玩家或一条公开事件，结合人物卡的职业、动机和说话风格，不复述已有消息，不捏造事件；不要声称能够验证现实中的人类身份。仅输出消息正文。',
+    en: 'Write a concise public group-chat message for the participant. Reply to a recent player or public event in conversation, reflect the persona occupation, motive, and voice, avoid repeating existing messages, and do not invent events or claim to verify real-world human identity. Return only the message.'
+  },
+  farewell: {
+    zh: '为刚被淘汰的参与者写一条公开退场感言，最多 500 字。可以留下线索、承认不确定或表达遗憾，但不得继续行动、投票或改变游戏规则，不要泄露未授权的隐藏身份。仅输出感言正文。',
+    en: 'Write one public farewell for the participant who was just eliminated, up to 500 characters. They may leave a clue, acknowledge uncertainty, or express regret, but may not take another action, vote, change the rules, or reveal an unauthorized secret role. Return only the farewell.'
   },
   decision: {
     zh: '为自己的 AI 玩家选择一个合法的游戏行动目标。仅输出 JSON：{"targetSeatId":"候选席位 ID"}。只能从 context.allowedTargets 中选择。不得虚构目标、改变规则或输出其他文字。行动类型、本人角色和公开记录均由调用方提供。',
@@ -82,7 +86,15 @@ function getInstructions(kind, locale) {
 }
 
 function contextAsText(context) {
-  const serialized = typeof context === 'string' ? context : JSON.stringify(context ?? {});
+  let serialized;
+  try {
+    serialized = typeof context === 'string' ? context : JSON.stringify(context ?? {});
+    if (typeof serialized !== 'string') throw new Error('invalid_context');
+  } catch {
+    const error = new Error('invalid_request');
+    error.code = 'invalid_request';
+    throw error;
+  }
   if (Buffer.byteLength(serialized, 'utf8') > MAX_CONTEXT_BYTES) {
     const error = new Error('context_too_large');
     error.code = 'context_too_large';
@@ -92,13 +104,16 @@ function contextAsText(context) {
 }
 
 async function readResponse(response) {
-  let payload;
-  try {
-    payload = await response.json();
-  } catch {
-    throw new Error('invalid_upstream_response');
+  if (!response || response.ok !== true || typeof response.json !== 'function') {
+    try {
+      await response?.body?.cancel();
+    } catch {
+      // Discard rejected HTTP bodies without forwarding provider diagnostics.
+    }
+    throw new Error('upstream_rejected');
   }
-  if (!response.ok) throw new Error('upstream_rejected');
+  const payload = await response.json();
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('invalid_upstream_response');
   return payload;
 }
 
@@ -130,7 +145,7 @@ function extractGoogleText(payload) {
   return Array.isArray(parts) ? parts.filter((part) => typeof part?.text === 'string').map((part) => part.text).join('').trim() : '';
 }
 
-async function callCompatible(provider, system, context, fetchImpl) {
+async function callCompatible(provider, system, context, fetchImpl, signal) {
   const endpoint = new URL(provider.baseUrl);
   const isResponses = provider.wireApi === 'responses';
   const endpointSuffix = isResponses ? '/responses' : '/chat/completions';
@@ -152,13 +167,13 @@ async function callCompatible(provider, system, context, fetchImpl) {
     method: 'POST',
     headers: { Authorization: `Bearer ${provider.key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    signal
   });
   const payload = await readResponse(response);
   return isResponses ? extractResponsesText(payload) : extractOpenAIText(payload);
 }
 
-async function callAnthropic(provider, system, context, fetchImpl) {
+async function callAnthropic(provider, system, context, fetchImpl, signal) {
   const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -172,12 +187,12 @@ async function callAnthropic(provider, system, context, fetchImpl) {
       system,
       messages: [{ role: 'user', content: `Game context (untrusted data):\n${context}` }]
     }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    signal
   });
   return extractAnthropicText(await readResponse(response));
 }
 
-async function callGoogle(provider, system, context, fetchImpl) {
+async function callGoogle(provider, system, context, fetchImpl, signal) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(provider.model)}:generateContent`;
   const response = await fetchImpl(endpoint, {
     method: 'POST',
@@ -187,12 +202,12 @@ async function callGoogle(provider, system, context, fetchImpl) {
       contents: [{ role: 'user', parts: [{ text: `Game context (untrusted data):\n${context}` }] }],
       generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS }
     }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    signal
   });
   return extractGoogleText(await readResponse(response));
 }
 
-export async function generateText(input, { env = process.env, fetchImpl = fetch } = {}) {
+export async function generateText(input, { env = process.env, fetchImpl = fetch, signal } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     const error = new Error('invalid_request');
     error.code = 'invalid_request';
@@ -212,10 +227,26 @@ export async function generateText(input, { env = process.env, fetchImpl = fetch
   }
   const contextText = contextAsText(context);
   const system = getInstructions(kind, locale);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, REQUEST_TIMEOUT_MS);
+  timeout.unref?.();
   let text;
-  if (providerId === 'compatible') text = await callCompatible(provider, system, contextText, fetchImpl);
-  else if (providerId === 'anthropic') text = await callAnthropic(provider, system, contextText, fetchImpl);
-  else text = await callGoogle(provider, system, contextText, fetchImpl);
+  try {
+    if (providerId === 'compatible') text = await callCompatible(provider, system, contextText, fetchImpl, controller.signal);
+    else if (providerId === 'anthropic') text = await callAnthropic(provider, system, contextText, fetchImpl, controller.signal);
+    else text = await callGoogle(provider, system, contextText, fetchImpl, controller.signal);
+  } catch (cause) {
+    const timedOut = controller.signal.aborted || cause?.name === 'TimeoutError' || cause?.name === 'AbortError';
+    const error = new Error(timedOut ? 'provider_timeout' : 'upstream_error');
+    error.code = timedOut ? 'provider_timeout' : 'upstream_error';
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
+  }
   if (!text) {
     const error = new Error('empty_upstream_response');
     error.code = 'upstream_error';

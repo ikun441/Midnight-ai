@@ -5,25 +5,37 @@ export const ROLE_META = {
   villager: { zh: '村民', en: 'Villager', side: 'town' }
 };
 
-export const DEBATE_PHASES = ['opening', 'cross', 'rebuttal1', 'rebuttal2', 'closing'];
+export const DEBATE_PHASES = ['chat', 'chat_followup'];
 
 const CARD_FIELDS = ['name', 'age', 'zodiac', 'mbti', 'occupation', 'motive', 'voice'];
-const MAX_TEXT = { opening: 800, cross: 500, rebuttal1: 500, rebuttal2: 500, closing: 300 };
+const MAX_TEXT = { chat: 800, chat_followup: 800 };
+const VALID_CONTROLLERS = new Set(['human', 'ai']);
+const VALID_FAREWELL_SOURCES = new Set(['human', 'model', 'simulation']);
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isText(value) {
+  return typeof value === 'string';
+}
 
 export function validatePersonaCard(card) {
   const errors = {};
-  if (!card || typeof card !== 'object') return { valid: false, errors: { card: 'required' } };
+  if (!isPlainObject(card)) return { valid: false, errors: { card: 'required' } };
   for (const field of CARD_FIELDS) {
     const value = card[field];
-    if (value === undefined || value === null || String(value).trim() === '') errors[field] = 'required';
+    if (value === undefined || value === null) errors[field] = 'required';
+    else if (field === 'age' ? !isText(value) && typeof value !== 'number' : !isText(value)) errors[field] = 'invalid_type';
+    else if (String(value).trim() === '') errors[field] = 'required';
   }
-  if (card.name && String(card.name).trim().length > 32) errors.name = 'too_long';
-  if (card.age !== undefined && (!Number.isInteger(Number(card.age)) || Number(card.age) < 0 || Number(card.age) > 120)) errors.age = 'out_of_range';
-  if (card.occupation && String(card.occupation).length > 60) errors.occupation = 'too_long';
-  if (card.motive && String(card.motive).length > 240) errors.motive = 'too_long';
-  if (card.voice && String(card.voice).length > 240) errors.voice = 'too_long';
-  if (card.background && String(card.background).length > 500) errors.background = 'too_long';
-  if (card.values && (!Array.isArray(card.values) || card.values.length > 5)) errors.values = 'invalid';
+  if (card.name && isText(card.name) && card.name.trim().length > 32) errors.name = 'too_long';
+  if (card.age !== undefined && (isPlainObject(card.age) || Array.isArray(card.age) || !Number.isInteger(Number(card.age)) || Number(card.age) < 0 || Number(card.age) > 120)) errors.age = 'out_of_range';
+  if (card.occupation && isText(card.occupation) && card.occupation.length > 60) errors.occupation = 'too_long';
+  if (card.motive && isText(card.motive) && card.motive.length > 240) errors.motive = 'too_long';
+  if (card.voice && isText(card.voice) && card.voice.length > 240) errors.voice = 'too_long';
+  if (card.background !== undefined && (!isText(card.background) || card.background.length > 500)) errors.background = 'invalid';
+  if (card.values !== undefined && (!Array.isArray(card.values) || card.values.length > 5 || card.values.some((value) => !isText(value) || !value.trim()))) errors.values = 'invalid';
   return { valid: Object.keys(errors).length === 0, errors };
 }
 
@@ -86,9 +98,18 @@ export function createGame({
   seed = 'midnight-demo'
 }) {
   if (!Array.isArray(seats) || seats.length < 5 || seats.length > 12) throw new Error('A game needs 5 to 12 seats.');
+  if (!isPlainObject(roleAssignments)) throw new Error('roleAssignments must be an object.');
+  if (humanSeatId !== undefined && humanSeatId !== null && !isText(humanSeatId)) throw new Error('humanSeatId must be a string.');
+  if (!seats.every((seat) => isPlainObject(seat) && isText(seat.id) && seat.id.trim() && VALID_CONTROLLERS.has(seat.controller))) {
+    throw new Error('Every seat must have a non-empty id and a valid controller.');
+  }
   const ids = new Set(seats.map((seat) => seat.id));
   if (ids.size !== seats.length) throw new Error('Seat ids must be unique.');
   if (humanSeatIds !== null && !Array.isArray(humanSeatIds)) throw new Error('humanSeatIds must be an array.');
+  if (Array.isArray(humanSeatIds) && (!humanSeatIds.every((seatId) => isText(seatId) && seatId.trim()) || new Set(humanSeatIds).size !== humanSeatIds.length)) {
+    throw new Error('humanSeatIds must contain unique non-empty strings.');
+  }
+  if (rolePreference !== 'random' && !ROLE_META[rolePreference]) throw new Error('The selected role assignment is invalid.');
   const inferredHumanSeatIds = seats.filter((seat) => seat.controller !== 'ai').map((seat) => seat.id);
   const activeHumanSeatIds = humanSeatIds === null
     ? (humanSeatId ? [humanSeatId] : inferredHumanSeatIds)
@@ -142,7 +163,8 @@ export function createGame({
     scores: Object.fromEntries(seats.map((seat) => [seat.id, 0])),
     proofScores: Object.fromEntries(seats.map((seat) => [seat.id, 0])),
     roundActivity: {},
-    roundRatings: {}
+    roundRatings: {},
+    pendingFarewell: null
   };
   addEvent(state, 'game_started', { seatCount: seats.length });
   return state;
@@ -154,11 +176,13 @@ export function getRoleForViewer(state, seatId, viewerSeatId) {
   return null;
 }
 
-export function resolveNight(
-  state,
-  { attackSeatId = null, guardSeatId = null, guardianSeatId = null } = {}
-) {
+export function resolveNight(state, options = {}) {
   if (state.status !== 'in_progress' || state.phase !== 'night') throw new Error('Night actions are closed.');
+  if (!isPlainObject(options)) throw new Error('Night actions must be an object.');
+  const { attackSeatId = null, guardSeatId = null, guardianSeatId = null } = options;
+  for (const [label, seatId] of Object.entries({ attackSeatId, guardSeatId, guardianSeatId })) {
+    if (seatId !== null && (!isText(seatId) || !seatId.trim())) throw new Error(`${label} must be a seat id or null.`);
+  }
   const next = structuredClone(state);
   const alive = aliveSeats(next);
   const wolvesAlive = alive.some((seat) => next.roles[seat.id] === 'wolf');
@@ -195,15 +219,14 @@ export function resolveNight(
   } else {
     next.feed.push({ type: 'system', event: 'night_safe', round: next.round });
   }
-  if (!finishIfTwo(next)) next.phase = 'opening';
+  if (!finishIfTwo(next)) next.phase = 'chat';
   return next;
 }
 
-export function advanceDebate(
-  state,
-  { humanText, humanSpeeches = {}, speeches = null, botSpeeches = [] } = {}
-) {
+export function advanceDebate(state, options = {}) {
   if (state.status !== 'in_progress' || !DEBATE_PHASES.includes(state.phase)) throw new Error('Debate is not accepting speeches.');
+  if (!isPlainObject(options)) throw new Error('Debate submissions must be an object.');
+  const { humanText, humanSpeeches = {}, speeches = null, botSpeeches = [] } = options;
   const next = structuredClone(state);
   const phase = next.phase;
   const maximum = MAX_TEXT[phase];
@@ -213,33 +236,55 @@ export function advanceDebate(
   const humanSubmissions = new Map();
   if (Array.isArray(humanSpeeches)) {
     for (const speech of humanSpeeches) {
-      if (speech?.seatId) humanSubmissions.set(speech.seatId, speech.text);
+      if (!isPlainObject(speech) || !isText(speech.seatId) || !speech.seatId.trim() || humanSubmissions.has(speech.seatId)) {
+        throw new Error('A human speech submission is invalid.');
+      }
+      humanSubmissions.set(speech.seatId, speech.text);
     }
-  } else if (humanSpeeches && typeof humanSpeeches === 'object') {
-    for (const [seatId, text] of Object.entries(humanSpeeches)) humanSubmissions.set(seatId, text);
+  } else if (isPlainObject(humanSpeeches)) {
+    for (const [seatId, text] of Object.entries(humanSpeeches)) {
+      if (!seatId.trim() || humanSubmissions.has(seatId)) throw new Error('A human speech submission is invalid.');
+      humanSubmissions.set(seatId, text);
+    }
+  } else {
+    throw new Error('humanSpeeches must be an object or array.');
   }
   if (humanText !== null && humanText !== undefined && !humanSubmissions.has(next.humanSeatId)) {
     humanSubmissions.set(next.humanSeatId, humanText);
   }
-  const allSpeeches = speeches || botSpeeches;
+  if (humanText !== null && humanText !== undefined && !isText(humanText)) throw new Error('humanText must be a string.');
+  if (speeches !== null && !Array.isArray(speeches)) throw new Error('speeches must be an array.');
+  if (!Array.isArray(botSpeeches)) throw new Error('botSpeeches must be an array.');
+  const allSpeeches = speeches ?? botSpeeches;
   const speakers = [];
+  const knownSeats = new Map(next.seats.map((seat) => [seat.id, seat]));
+  for (const [seatId, text] of humanSubmissions) {
+    const seat = knownSeats.get(seatId);
+    if (!seat || seat.controller !== 'human' || !seat.alive || !next.humanSeatIds.includes(seatId)) {
+      throw new Error('A human speaker is not eligible.');
+    }
+    if (!isText(text)) throw new Error('A human speech must be a string.');
+  }
   for (const humanSeatId of humanSeatIds) {
-    const human = next.seats.find((seat) => seat.id === humanSeatId);
+    const human = knownSeats.get(humanSeatId);
     if (!human?.alive) continue;
     if (!humanSubmissions.has(humanSeatId)) throw new Error('Every active human must submit a speech.');
-    const text = String(humanSubmissions.get(humanSeatId) || '').trim();
+    const text = humanSubmissions.get(humanSeatId).trim();
     if (!text || text.length > maximum) throw new Error('The speech is empty or too long.');
     speakers.push({ seatId: human.id, text });
   }
   const seen = new Set(speakers.map((speaker) => speaker.seatId));
   for (const speech of allSpeeches) {
-    const seat = next.seats.find((item) => item.id === speech.seatId);
+    if (!isPlainObject(speech) || !isText(speech.seatId) || !speech.seatId.trim() || !isText(speech.text)) throw new Error('An AI speech submission is invalid.');
+    const seat = knownSeats.get(speech.seatId);
     if (!seat || !seat.alive || seen.has(seat.id) || seat.controller !== 'ai') throw new Error('The AI speaker is not eligible.');
-    const text = String(speech.text || '').trim();
+    const text = speech.text.trim();
     if (!text || text.length > maximum) throw new Error('An AI speech is empty or too long.');
     seen.add(seat.id);
     speakers.push({ seatId: seat.id, text, source: speech.source === 'model' ? 'model' : 'simulation' });
   }
+  const requiredAiIds = next.seats.filter((seat) => seat.alive && seat.controller === 'ai').map((seat) => seat.id);
+  if (requiredAiIds.some((seatId) => !seen.has(seatId))) throw new Error('Every active AI must submit a speech.');
   if (speakers.length === 0) throw new Error('At least one participant must speak.');
   for (const speaker of speakers) {
     next.feed.push({ type: 'speech', seatId: speaker.seatId, phase, text: speaker.text, source: speaker.source || 'human', round: next.round });
@@ -259,12 +304,13 @@ function tallyVotes(votes) {
 }
 
 function validateVotes(state, votes, eligibleTargets = null) {
+  if (!isPlainObject(votes)) throw new Error('Votes must be an object.');
   const alive = aliveSeats(state);
   const aliveIds = new Set(alive.map((seat) => seat.id));
   const allowed = eligibleTargets ? new Set(eligibleTargets) : aliveIds;
   for (const seat of alive) {
     const target = votes[seat.id];
-    if (!target || !aliveIds.has(target) || !allowed.has(target) || target === seat.id) throw new Error('A vote contains an ineligible target.');
+    if (!isText(target) || !target.trim() || !aliveIds.has(target) || !allowed.has(target) || target === seat.id) throw new Error('A vote contains an ineligible target.');
   }
   for (const voter of Object.keys(votes)) if (!aliveIds.has(voter)) throw new Error('A dead player cannot vote.');
 }
@@ -274,16 +320,30 @@ function eliminateByVote(state, targetId, source = 'vote') {
   if (!target || !target.alive || aliveSeats(state).length <= 2) throw new Error('The target cannot be eliminated.');
   target.alive = false;
   addEvent(state, 'player_eliminated', { seatId: targetId, source });
-  nextRoundOrFinish(state);
+  state.pendingFarewell = { seatId: targetId, source };
+  state.phase = 'farewell';
 }
 
-function nextRoundOrFinish(state) {
-  if (!finishIfTwo(state)) {
-    state.round += 1;
-    state.phase = 'night';
-    state.roundActivity = {};
-    state.roundRatings = {};
+export function submitFarewell(state, options = {}) {
+  if (state.status !== 'in_progress' || state.phase !== 'farewell') throw new Error('Farewell is not open.');
+  if (!isPlainObject(options)) throw new Error('Farewell submission must be an object.');
+  const { seatId, text, source = 'human' } = options;
+  if (!isText(seatId) || !seatId.trim() || !isText(text) || !VALID_FAREWELL_SOURCES.has(source)) throw new Error('Farewell submission is invalid.');
+  const next = structuredClone(state);
+  const target = next.seats.find((seat) => seat.id === seatId);
+  if (!target || target.alive || next.pendingFarewell?.seatId !== seatId) throw new Error('Only the eliminated player may give a farewell.');
+  const value = text.trim();
+  if (!value || value.length > 500) throw new Error('The farewell must contain 1 to 500 characters.');
+  next.feed.push({ type: 'farewell', seatId, phase: 'farewell', text: value, source: source === 'model' ? 'model' : source === 'simulation' ? 'simulation' : 'human', round: next.round });
+  addEvent(next, 'farewell_submitted', { seatId });
+  next.pendingFarewell = null;
+  if (!finishIfTwo(next)) {
+    next.round += 1;
+    next.phase = 'night';
+    next.roundActivity = {};
+    next.roundRatings = {};
   }
+  return next;
 }
 
 function seedNext(state) {
@@ -373,10 +433,18 @@ export function applyRatings(state, ratings = {}) {
   if (state.status !== 'in_progress') throw new Error('This game is already finished.');
   if (state.phase !== 'voting') throw new Error('Ratings can only be resolved before voting.');
   if (Object.keys(state.roundRatings || {}).length > 0) throw new Error('Ratings for this round have already been resolved.');
+  if (!isPlainObject(ratings)) throw new Error('Ratings must be an object.');
   const next = structuredClone(state);
   const alive = aliveSeats(next);
   const weight = { clarity: 20, relevance: 20, evidence: 20, interaction: 15, persona: 10 };
   const metrics = Object.keys(weight);
+  const aliveIds = new Set(alive.map((seat) => seat.id));
+  for (const [targetId, targetRatings] of Object.entries(ratings)) {
+    if (!aliveIds.has(targetId) || !isPlainObject(targetRatings)) throw new Error('A rating target is invalid.');
+    for (const dimension of Object.keys(targetRatings)) {
+      if (!metrics.includes(dimension)) throw new Error('A rating dimension is invalid.');
+    }
+  }
   for (const target of alive) {
     for (const dimension of metrics) {
       const value = ratings[target.id]?.[dimension];
@@ -400,8 +468,8 @@ export function applyRatings(state, ratings = {}) {
       bucket[dimension] = value;
       subjective += (value / 5) * weight[dimension];
     }
-    const completed = Object.values(next.roundActivity[target.id] || {}).filter(Boolean).length;
-    const objective = Math.min(15, completed * 3);
+    const completed = Object.entries(next.roundActivity[target.id] || {}).filter(([phase, done]) => done && phase !== 'vote').length;
+    const objective = Math.min(15, completed * 6 + (next.roundActivity[target.id]?.vote ? 3 : 0));
     bucket.participation = objective;
     const proof = scorePublicProof(next, target.id);
     bucket.proof = proof.total;

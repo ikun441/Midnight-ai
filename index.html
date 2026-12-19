@@ -8,6 +8,8 @@
   <title>Midnight-ai · 最后两席</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/guide.css">
+  <script type="module" src="/src/guide.js"></script>
   <script type="module" src="/src/app.js"></script>
 </head>
 <body>
@@ -30,7 +32,7 @@
           <h1 data-i18n="heroTitle">最后两席</h1>
           <p class="hero-subtitle" data-i18n="heroSubtitle">人类与 AI 共处于这场审判。活到最后的两个人，一起获胜。</p>
           <div class="lobby-actions">
-            <button id="createRoomButton" class="primary-button"><span data-i18n="enterGame">进入游戏</span><span class="button-arrow">↗</span></button>
+            <button id="createRoomButton" class="primary-button"><span data-i18n="enterGame">进入游戏</span><span class="button-arrow">↗</span></button><button id="tutorialButton" class="text-button" data-i18n="tutorialButton">新手教程 / How to play</button>
             <span class="game-meta"><span>◉</span> <span data-i18n="playersRange">5–12 位玩家</span><span class="meta-divider">·</span><span data-i18n="noSignUp">无需注册</span></span>
           </div>
           <div class="room-settings" id="roomSettings" hidden>
@@ -113,6 +115,13 @@
       <div class="dialog-motive"><span class="field-label" data-i18n="motiveLabel">此刻的愿望</span><p id="personaMotive"></p></div>
       <div class="dialog-voice"><span class="field-label" data-i18n="voiceLabel">说话方式</span><p id="personaVoice"></p></div>
       <div class="dialog-footer"><span data-i18n="publicCardFooter">人物设定 · 本局所有玩家可见</span><span id="personaController"></span></div>
+    </div>
+  </dialog>
+  <dialog class="persona-dialog tutorial-dialog" id="tutorialDialog" aria-labelledby="tutorialTitle">
+    <div class="dialog-inner">
+      <div class="dialog-top"><span class="eyebrow" data-i18n="tutorialKicker">MIDNIGHT GUIDE</span><button type="button" class="dialog-close" id="closeTutorial" aria-label="Close">×</button></div>
+      <div id="guideContent"></div>
+      <button type="button" class="primary-button" id="closeTutorialButton" data-i18n="tutorialClose" hidden>知道了</button>
     </div>
   </dialog>
   <div class="toast-region" id="toastRegion" aria-live="assertive"></div>
