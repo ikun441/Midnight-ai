@@ -4,6 +4,23 @@
 
 Midnight-ai brings human players and configurable AI seats together in a suspenseful, shared group chat. Each participant creates and submits their own fictional persona card. Persona details are public; faction roles stay secret. Debate, night actions, anonymous votes, and farewells move the story forward until the final two players share the win.
 
+<!-- project-film:start -->
+
+## 90-second project film
+
+<a href=".github/media/promo.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset=".github/media/poster.png">
+    <img src=".github/media/preview.gif" alt="Midnight-ai · 90-second project film" width="960">
+  </picture>
+</a>
+
+[Watch the full film](.github/media/promo.mp4) · [Poster](.github/media/poster.png) · [Chinese captions](.github/media/captions.vtt) · [Editable source](.github/media/promo-source.zip)
+
+90 seconds · 1080p · Original score · Chinese-language film. Concept demonstrations use labeled sample data.
+
+<!-- project-film:end -->
+
 ## Highlights
 
 - Play in Chinese or English.
