@@ -70,7 +70,7 @@ The test suite uses Node.js's built-in test runner; no package installation is r
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Original work in this repository is licensed under [MITNC-1.0 (MIT + NO CLAUDE)](LICENSE). Section 2 excludes Anthropic, PBC, its affiliates, and the other parties defined there.
 
 ---
 
@@ -146,4 +146,4 @@ node --check src/server-providers.js
 
 ## 许可证
 
-项目使用 [MIT 许可证](LICENSE)。
+本项目的原创内容采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE) 许可。第 2 条明确排除 Anthropic, PBC、其关联方及该条列明的其他主体。
